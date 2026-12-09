@@ -5,8 +5,6 @@ services:
     env_file: .env
     environment:
       PORT: 3000
-      HLS_BASE_URL: ${HLS_BASE_URL:-http://localhost:8888}
-      RTMP_SERVER_URL: ${RTMP_SERVER_URL:-rtmp://localhost:1935}
     ports:
       - "3000:3000"
     volumes:
@@ -16,18 +14,6 @@ services:
       interval: 20s
       timeout: 5s
       retries: 5
-
-  mediamtx:
-    image: bluenviron/mediamtx:1
-    restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_healthy
-    volumes:
-      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
-    ports:
-      - "1935:1935/tcp"   # OBS RTMP publish
-      - "8888:8888/tcp"   # HLS playback
 
 volumes:
   lantern_data:

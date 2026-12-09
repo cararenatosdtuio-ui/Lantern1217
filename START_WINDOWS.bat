@@ -18,7 +18,7 @@ where docker >nul 2>nul
 if errorlevel 1 goto use_node
 docker compose version >nul 2>nul
 if errorlevel 1 goto use_node
-echo Starting the website and streaming services with Docker Compose...
+echo Starting the LANTERN website and browser-live API with Docker Compose...
 docker compose up --build
 set "EXIT_CODE=%ERRORLEVEL%"
 echo Docker Compose has stopped. Exit code: %EXIT_CODE%
@@ -31,7 +31,7 @@ if errorlevel 1 goto no_node
 node -e "require('node:sqlite')" >nul 2>nul
 if errorlevel 1 goto old_node
 echo Docker was not found. Starting the website and API only.
-echo Browser-to-browser live may work; RTMP/HLS services require Docker.
+echo Browser screen sharing uses WebRTC. A TURN relay may be needed on restricted networks.
 if exist "node_modules" goto node_modules_ready
 echo Installing required packages...
 call npm install

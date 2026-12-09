@@ -14,7 +14,7 @@ function Invoke-Git {
 
 try {
     Write-Host '================================================' -ForegroundColor Cyan
-    Write-Host '  LANTERN : Roblox Live - v1.1.0 GitHub Publisher' -ForegroundColor Cyan
+    Write-Host '  LANTERN : Roblox Live - v1.3.0 GitHub Publisher' -ForegroundColor Cyan
     Write-Host '================================================' -ForegroundColor Cyan
     Write-Host ''
     Write-Host 'Target: https://github.com/cararenatosdtuio-ui/Lantern1217'
@@ -33,7 +33,7 @@ try {
     Write-Host '[2/5] Copying the prepared project files...'
     $robocopyArgs = @(
         $sourceDir, $workDir,
-        '/E', '/R:2', '/W:1',
+        '/MIR', '/R:2', '/W:1',
         '/XD', '.git', '.data', 'node_modules',
         '/XF', '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx'
     )
@@ -59,7 +59,7 @@ try {
         if ($diffExit -eq 1) {
             Invoke-Git -GitArgs @('config', 'user.name', 'LANTERN Project Publisher')
             Invoke-Git -GitArgs @('config', 'user.email', 'lantern-project-publisher@users.noreply.github.com')
-            Invoke-Git -GitArgs @('commit', '-m', 'Add Shorts-style Moments feed and repair social interactions')
+            Invoke-Git -GitArgs @('commit', '-m', 'Make browser screen-share the only live broadcast method')
         } elseif ($diffExit -eq 0) {
             Write-Host 'No file changes detected; the remote branch already matches this package.'
         } else {
