@@ -2,7 +2,7 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v1.0.0**입니다. (Moments 즉시 공개, 데이터 디렉터리 설정, OBS 스트림 키 발급 및 RTMP 전환)
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v1.1.0**입니다. (세로형 Moments 피드, 댓글/반응/팔로우, OBS 스트림 키 및 MediaMTX RTMP/HLS 연동)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
@@ -19,7 +19,9 @@ Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실�
 - MP4·M4V·WebM·MOV 영상 업로드는 최대 30분까지 허용하며 브라우저와 서버에서 모두 길이를 검사
 - 플랫폼 내 브라우저 영상 편집기: 구간 자르기, 16:9·9:16·1:1·원본 비율, 배속, 음소거, 텍스트 오버레이, WebM 내보내기
 - OBS 녹화 포맷: MP4·M4V·MOV·WebM 직접 업로드, MKV·FLV·TS·AVI는 FFmpeg로 MP4 변환 (Docker 이미지에 FFmpeg 포함)
-- Moments 영상 좋아요 및 댓글 작성자 Roblox 표시 이름/@사용자 이름
+- Moments 세로형 9:16 스크롤 피드, 자동 재생/일시 정지
+- Moments 영상 좋아요, 댓글, 크리에이터 팔로우, 공유, 음소거 및 신고
+- 댓글 작성자 Roblox 표시 이름/@사용자 이름, 댓글 좋아요/싫어요 및 등록 즉시 반영
 - 댓글 좋아요/싫어요, LANTERN 내부 크리에이터 팔로우/팔로잉 목록
 - SSE(Server-Sent Events) 서버 푸시 기반 실시간 라이브 채팅
 - OBS에서 RTMP 송출 → MediaMTX → 웹사이트 HLS 시청
@@ -28,7 +30,7 @@ Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실�
 - Roblox CaptureService를 이용한 최대 30초 Moments 캡처 패널(게임 내 캡처)
 - 기기에서 영상 파일을 선택해 업로드하며, 외부 영상은 최대 30분(서버 ffprobe 검증)
 - LANTERN 브랜드 아이콘, 브라우저 favicon, iOS/PWA 홈 화면 아이콘 및 웹 앱 Manifest
-- Render 무료 플랜용 Blueprint(`render.yaml`) 및 한국어 배포 가이드
+- Render Free 플랜용 Blueprint(`render.yaml`) 및 한국어 배포 가이드 (단, Free 플랜은 영구 디스크/RTMP 수신 포트를 제공하지 않아 별도 저장소·MediaMTX 서버 필요)
 - Roblox OAuth Authorization Code + PKCE 지원, confidential backend에서는 서버 환경 변수에 Client Secret 저장 지원
 - OAuth 오류 상세 코드 표시, 토큰 엔드포인트 응답 분석, 세션 영속화 보강
 - 로그인 설정 누락 시 정확한 Redirect URI와 Creator Hub 바로가기를 제공하는 설정 안내

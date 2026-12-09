@@ -357,6 +357,7 @@ app.get('/api/bootstrap', (req, res) => {
     robloxPlaceId: process.env.ROBLOX_PLACE_ID || null,
     isAdmin: Boolean(req.session.userId && isAdmin(req.session.userId)),
     streamConfigured: mediaServerConfig().configured,
+    persistentStorageConfigured: HAS_CONFIGURED_PERSISTENT_STORAGE,
     obsConfigured: true,
     rtmpServerConfigured: mediaServerConfig().rtmpConfigured,
     hlsPlaybackConfigured: mediaServerConfig().hlsConfigured,

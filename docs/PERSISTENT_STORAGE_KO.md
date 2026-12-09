@@ -20,6 +20,8 @@ Render 공식 안내: https://render.com/docs/free · https://render.com/docs/di
 
 Render 공식 문서 기준으로 Persistent Disk는 유료 Web Service에만 부착할 수 있고 Free Web Service에는 부착할 수 없습니다. 유료 플랜 비용이 발생하므로 이 프로젝트가 임의로 플랜을 변경하지 않습니다.
 
+현재 확인된 운영 서비스는 Render Free 플랜이며 디스크가 없습니다. 이 상태에서는 Moments와 댓글 데이터가 재배포/재시작 후 보존되지 않을 수 있습니다. 아래 설정은 유료 서비스 비용이 발생할 수 있으며 사용자의 비용 승인이 필요합니다.
+
 1. Render Dashboard에서 `lantern-roblox-live` 서비스를 엽니다.
 2. 서비스의 **Disks** 페이지에서 **Add Disk**를 선택합니다.
 3. 최소 필요한 크기를 선택하고 Mount Path를 `/var/data`로 지정합니다.

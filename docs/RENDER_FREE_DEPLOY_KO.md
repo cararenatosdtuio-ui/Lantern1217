@@ -56,7 +56,7 @@ GitHub와 Render 계정 연결 및 최초 배포는 계정 소유자의 승인�
 
 - 웹사이트, 기본 API, Roblox OAuth(키 등록 후), 작은 테스트 업로드, 기본 WebRTC 라이브 신호 기능을 실행할 수 있습니다.
 - 브라우저 방송은 WebRTC P2P 방식이며 기본 시청자는 3명입니다. 영상은 방송자 PC에서 각 시청자에게 직접 전송되므로 시청자 수가 늘수록 방송자의 업로드 속도와 CPU 부담도 커집니다.
-- OBS RTMP/HLS는 별도 인터넷 공개 MediaMTX 서버/VPS가 필요합니다. Render 웹 서비스는 공개 인터넷에서 HTTP 포트 하나만 받으므로 OBS RTMP TCP 1935를 직접 받을 수 없습니다. 미디어 서버 구성과 `RTMP_SERVER_URL`, `HLS_BASE_URL` 설정은 `docs/OBS_MIN_100_KO.md`를 참고하세요. v1.0.0부터 서버 주소가 아직 없어도 방송 방과 스트림 키는 발급되지만, 실제 OBS 송출은 공개 MediaMTX 서버 및 주소 설정 완료 전까지 연결되지 않습니다. `OBS_FINAL_SETUP_KO.md`를 참고하세요.
+- OBS RTMP/HLS는 별도 인터넷 공개 MediaMTX 서버/VPS가 필요합니다. Render 웹 서비스는 공개 인터넷에서 HTTP 포트 하나만 받으므로 OBS RTMP TCP 1935를 직접 받을 수 없습니다. 미디어 서버 구성과 `RTMP_SERVER_URL`, `HLS_BASE_URL` 설정은 `docs/OBS_MIN_100_KO.md`를 참고하세요. v1.1.0부터 서버 주소가 아직 없어도 방송 방과 스트림 키는 발급되지만, 실제 OBS 송출은 공개 MediaMTX 서버 및 주소 설정 완료 전까지 연결되지 않습니다. `OBS_FINAL_SETUP_KO.md`를 참고하세요.
 - 라이브 방송은 Roblox 팔로워 100명 이상만 시작할 수 있습니다. API가 실제 Roblox 공개 팔로워 수를 서버 측에서 확인합니다.
 - Render 무료 웹 서비스는 15분 유휴 후 절전될 수 있으며, 다시 접속할 때 콜드 스타트가 발생합니다.
 - 무료 인스턴스의 파일 시스템은 영구 저장소가 아닙니다. 재시작/재배포/절전 과정에서 SQLite 데이터와 업로드 파일이 사라질 수 있습니다. Moments를 장기간 보관하려면 유료 서비스의 Persistent Disk 또는 별도 영구 데이터/파일 스토리지가 필요합니다. 자세한 내용은 `docs/PERSISTENT_STORAGE_KO.md`를 확인하세요.

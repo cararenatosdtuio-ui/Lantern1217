@@ -1,8 +1,9 @@
 'use strict';
 
-const state = { user: null, csrf: '', robloxConfigured: false, obsConfigured: true, rtmpServerConfigured: false, hlsPlaybackConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
+const state = { user: null, csrf: '', robloxConfigured: false, obsConfigured: true, rtmpServerConfigured: false, hlsPlaybackConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', persistentStorageConfigured: false, page: 'home', lives: [], videos: [], creators: [] };
 let liveChatSource = null;
 let currentLiveHls = null;
+let momentFeedObserver = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
@@ -30,6 +31,10 @@ function setPage(page) {
   state.page = page;
   $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
   $$('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === page && (el.classList.contains('nav-link') || el.classList.contains('side-link'))));
+  if (page !== 'moments') {
+    if (momentFeedObserver) { momentFeedObserver.disconnect(); momentFeedObserver = null; }
+    $$('.moment-feed-video').forEach(video => video.pause());
+  }
   if (page === 'live') loadLives();
   if (page === 'moments') loadVideos('momentGrid');
   if (page === 'creators') loadCreators();
@@ -43,6 +48,7 @@ function stopModalResources() {
 }
 function showModal(html) {
   stopModalResources();
+  $$('.moment-feed-video').forEach(video => video.pause());
   $('#modalContent').innerHTML = html;
   $('#modalBackdrop').classList.remove('hidden');
 }
@@ -50,6 +56,7 @@ function closeModal() {
   stopModalResources();
   $('#modalBackdrop').classList.add('hidden');
   $('#modalContent').innerHTML = '';
+  resumeMomentFeed();
 }
 function showRobloxSetup() {
   const redirectUri = state.robloxRedirectUri || `${location.origin}/auth/roblox/callback`;
@@ -106,6 +113,58 @@ function momentCard(item) {
     <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">좋아요 ${Number(item.likes || 0).toLocaleString()}개</p></div></div>
   </article>`;
 }
+function momentFeedCard(item) {
+  const creatorName = item.creator.displayName || item.creator.username || 'Roblox 사용자';
+  const username = item.creator.username || 'roblox';
+  const ownVideo = state.user && String(state.user.userId) === String(item.creator.userId);
+  const description = item.description || item.title || '';
+  return `<article class="moment-feed-slide" data-moment-slide data-moment-id="${esc(item.id)}">
+    <video class="moment-feed-video" src="${esc(item.mediaUrl)}" playsinline muted loop preload="metadata" aria-label="${esc(item.title)}"></video>
+    <div class="moment-feed-shade"></div>
+    <div class="moment-feed-copy"><span class="moment-feed-tag">LANTERN MOMENTS</span><strong>${esc(item.title)}</strong><p>${esc(description)}</p><button class="moment-feed-creator" data-profile="${esc(item.creator.userId)}">${esc(creatorName)} <span>@${esc(username)}</span></button></div>
+    <div class="moment-feed-rail">
+      <button type="button" class="moment-feed-action ${item.liked ? 'active' : ''}" data-moment-action="like" data-moment-id="${esc(item.id)}" aria-label="좋아요"><span class="moment-action-icon">${item.liked ? '♥' : '♡'}</span><small data-moment-likes="${esc(item.id)}">${Number(item.likes || 0).toLocaleString()}</small></button>
+      <button type="button" class="moment-feed-action" data-moment-action="comments" data-moment-id="${esc(item.id)}" aria-label="댓글"><span class="moment-action-icon">▤</span><small data-moment-comments="${esc(item.id)}">${Number(item.comments || 0).toLocaleString()}</small></button>
+      ${ownVideo ? '' : `<button type="button" class="moment-feed-action ${item.isFollowingCreator ? 'active' : ''}" data-moment-action="follow" data-moment-id="${esc(item.id)}" aria-label="크리에이터 팔로우"><span class="moment-action-icon">${item.isFollowingCreator ? '✓' : '＋'}</span><small data-moment-follow="${esc(item.id)}">${item.isFollowingCreator ? '팔로잉' : '팔로우'}</small></button>`}
+      <button type="button" class="moment-feed-action" data-moment-action="share" data-moment-id="${esc(item.id)}" aria-label="공유"><span class="moment-action-icon">↗</span><small>공유</small></button>
+      <button type="button" class="moment-feed-action" data-moment-action="volume" data-moment-id="${esc(item.id)}" aria-label="소리 켜기"><span class="moment-action-icon" data-moment-volume="${esc(item.id)}">◖</span><small>소리</small></button>
+      <button type="button" class="moment-feed-action" data-moment-action="report" data-moment-id="${esc(item.id)}" aria-label="신고"><span class="moment-action-icon">⋯</span><small>신고</small></button>
+    </div>
+    <span class="moment-feed-tap-hint">화면을 눌러 재생 / 일시정지</span>
+  </article>`;
+}
+function observeMomentFeed() {
+  const feed = $('#momentGrid');
+  if (!feed) return;
+  if (momentFeedObserver) momentFeedObserver.disconnect();
+  const videos = $$('.moment-feed-video', feed);
+  videos.forEach(video => { video.pause(); video.muted = true; });
+  if (!('IntersectionObserver' in window)) {
+    videos[0]?.play().catch(() => {});
+    return;
+  }
+  momentFeedObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const video = entry.target;
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.6 && state.page === 'moments' && $('#modalBackdrop').classList.contains('hidden')) {
+        video.play().catch(() => {});
+      } else video.pause();
+    }
+  }, { root: feed, threshold: [0, 0.6, 0.85] });
+  videos.forEach(video => momentFeedObserver.observe(video));
+}
+function resumeMomentFeed() {
+  if (state.page !== 'moments' || !$('#modalBackdrop').classList.contains('hidden')) return;
+  const feed = $('#momentGrid');
+  if (!feed) return;
+  const active = $$('.moment-feed-slide', feed).find(slide => {
+    const rect = slide.getBoundingClientRect();
+    return rect.top < window.innerHeight && rect.bottom > 0;
+  });
+  const video = active?.querySelector('video');
+  if (video) video.play().catch(() => {});
+}
+
 async function loadLives() {
   try {
     const data = await api('/api/live'); state.lives = data.items || [];
@@ -119,8 +178,21 @@ async function loadVideos(target = 'homeMomentGrid') {
   try {
     const data = await api('/api/videos', { cache: 'no-store' }); state.videos = data.items || [];
     const html = state.videos.length ? state.videos.map(momentCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
+    const feedHtml = state.videos.length ? state.videos.map(momentFeedCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
     $('#homeMomentGrid').innerHTML = html;
-    if ($('#momentGrid')) $('#momentGrid').innerHTML = html;
+    if ($('#momentGrid')) {
+      $('#momentGrid').innerHTML = feedHtml;
+      observeMomentFeed();
+      const hashPrefix = '#moments-';
+      if (state.page === 'moments' && location.hash.startsWith(hashPrefix)) {
+        const sharedId = decodeURIComponent(location.hash.slice(hashPrefix.length));
+        const target = $('#momentGrid').querySelector(`[data-moment-id="${CSS.escape(sharedId)}"]`);
+        if (target) {
+          target.scrollIntoView({ block: 'start' });
+          target.querySelector('video')?.play().catch(() => {});
+        }
+      }
+    }
     $('#statVideos').textContent = String(state.videos.length).padStart(2, '0');
   } catch (err) { toast(err.message, 'error'); }
 }
@@ -560,8 +632,18 @@ async function openVideo(item) {
   $('#commentForm').addEventListener('submit', async event => {
     event.preventDefault(); if (!requireLogin('댓글을 작성하려면 Roblox 로그인하세요.')) return;
     const body = new FormData(event.currentTarget).get('body');
-    try { await api(`/api/videos/${encodeURIComponent(item.id)}/comments`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); loadComments(item.id); toast('댓글이 등록되었습니다.'); }
-    catch (err) { toast(err.message, 'error'); }
+    const submit = event.currentTarget.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      await api(`/api/videos/${encodeURIComponent(item.id)}/comments`, { method: 'POST', body: JSON.stringify({ body }) });
+      event.currentTarget.reset();
+      item.comments = Number(item.comments || 0) + 1;
+      await loadComments(item.id);
+      const feedCount = $(`[data-moment-comments="${CSS.escape(item.id)}"]`);
+      if (feedCount) feedCount.textContent = Number(item.comments).toLocaleString();
+      toast('댓글이 등록되어 바로 표시되었습니다.');
+    } catch (err) { toast(err.message, 'error'); }
+    finally { if (submit) submit.disabled = false; }
   });
   loadComments(item.id);
 }
@@ -578,6 +660,91 @@ async function loadComments(id) {
     }));
   } catch (err) { const list = $('#commentList'); if (list) list.textContent = err.message; }
 }
+async function openMomentComments(item) {
+  showModal(`<div class="eyebrow">MOMENTS COMMUNITY</div><h2>댓글 <span class="moment-comment-total">${Number(item.comments || 0).toLocaleString()}</span></h2><p class="modal-sub">${esc(item.title)} · Roblox 계정 닉네임으로 표시됩니다.</p><div id="momentCommentList" class="comment-list moment-comment-sheet-list">댓글을 불러오는 중...</div><form id="momentCommentForm" class="moment-comment-form"><input class="field" name="body" maxlength="500" placeholder="댓글을 남겨보세요..." required><button class="btn btn-primary" type="submit">등록</button></form>`);
+  $('.modal')?.classList.add('moment-comments-modal');
+  const render = async () => {
+    const list = $('#momentCommentList');
+    if (!list) return;
+    try {
+      const data = await api(`/api/videos/${encodeURIComponent(item.id)}/comments`, { cache: 'no-store' });
+      item.comments = data.items.length;
+      const total = $('.moment-comment-total'); if (total) total.textContent = String(item.comments);
+      const count = $(`[data-moment-comments="${CSS.escape(item.id)}"]`); if (count) count.textContent = item.comments.toLocaleString();
+      list.innerHTML = data.items.length ? data.items.map(c => `<article class="moment-comment" data-comment-id="${esc(c.id)}"><div class="moment-comment-author">${avatar(c.avatar_url, 'comment-avatar')}<strong>${esc(c.display_name || c.username || 'Roblox 사용자')}</strong><span>@${esc(c.username || '')}</span></div><p>${esc(c.body)}</p><div class="comment-reactions"><button type="button" class="reaction-button ${c.myReaction === 'like' ? 'active' : ''}" data-comment-reaction="like" data-comment-id="${esc(c.id)}">👍 ${Number(c.likes || 0)}</button><button type="button" class="reaction-button ${c.myReaction === 'dislike' ? 'active' : ''}" data-comment-reaction="dislike" data-comment-id="${esc(c.id)}">👎 ${Number(c.dislikes || 0)}</button></div></article>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
+      $$('[data-comment-reaction]', list).forEach(button => button.addEventListener('click', async () => {
+        if (!requireLogin('댓글 반응은 Roblox 로그인 후 사용할 수 있습니다.')) return;
+        button.disabled = true;
+        try { await api(`/api/comments/${encodeURIComponent(button.dataset.commentId)}/reaction`, { method: 'POST', body: JSON.stringify({ reaction: button.dataset.commentReaction }) }); await render(); }
+        catch (err) { toast(err.message, 'error'); button.disabled = false; }
+      }));
+    } catch (err) { list.textContent = `댓글을 불러오지 못했습니다: ${err.message}`; }
+  };
+  $('#momentCommentForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!requireLogin('댓글을 작성하려면 Roblox 로그인하세요.')) return;
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
+    const body = new FormData(form).get('body');
+    if (button) { button.disabled = true; button.textContent = '등록 중...'; }
+    try {
+      await api(`/api/videos/${encodeURIComponent(item.id)}/comments`, { method: 'POST', body: JSON.stringify({ body }) });
+      form.reset();
+      await render();
+      toast('댓글이 등록되었습니다.');
+    } catch (err) { toast(err.message, 'error'); }
+    finally { if (button) { button.disabled = false; button.textContent = '등록'; } }
+  });
+  await render();
+}
+async function handleMomentAction(button) {
+  const item = state.videos.find(video => String(video.id) === String(button.dataset.momentId));
+  if (!item) return;
+  const action = button.dataset.momentAction;
+  if (action === 'like') {
+    if (!requireLogin('좋아요를 누르려면 Roblox 로그인하세요.')) return;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/videos/${encodeURIComponent(item.id)}/like`, { method: 'POST', body: '{}' });
+      item.liked = Boolean(result.liked); item.likes = Number(result.likes || 0);
+      button.classList.toggle('active', item.liked);
+      button.querySelector('.moment-action-icon').textContent = item.liked ? '♥' : '♡';
+      const count = button.querySelector('small'); if (count) count.textContent = item.likes.toLocaleString();
+    } catch (err) { toast(err.message, 'error'); }
+    finally { button.disabled = false; }
+  } else if (action === 'comments') {
+    await openMomentComments(item);
+  } else if (action === 'follow') {
+    button.disabled = true;
+    try {
+      const result = await toggleCreatorFollow(item.creator.userId);
+      if (result) {
+        item.isFollowingCreator = Boolean(result.following);
+        button.classList.toggle('active', item.isFollowingCreator);
+        button.querySelector('.moment-action-icon').textContent = item.isFollowingCreator ? '✓' : '＋';
+        const label = button.querySelector('small'); if (label) label.textContent = item.isFollowingCreator ? '팔로잉' : '팔로우';
+      }
+    } catch (err) { toast(err.message, 'error'); }
+    finally { button.disabled = false; }
+  } else if (action === 'share') {
+    const shareUrl = `${location.origin}/#moments-${encodeURIComponent(item.id)}`;
+    try {
+      if (navigator.share) await navigator.share({ title: item.title, text: `${item.creator.displayName || item.creator.username}의 LANTERN Moments`, url: shareUrl });
+      else { await navigator.clipboard.writeText(shareUrl); toast('영상 링크를 복사했습니다.'); }
+    } catch (err) { if (err.name !== 'AbortError') toast('공유 링크를 복사하지 못했습니다.', 'error'); }
+  } else if (action === 'volume') {
+    const slide = button.closest('[data-moment-slide]');
+    const video = slide?.querySelector('video');
+    if (video) {
+      video.muted = !video.muted;
+      const icon = button.querySelector('[data-moment-volume]'); if (icon) icon.textContent = video.muted ? '◖' : '◗';
+      button.setAttribute('aria-label', video.muted ? '소리 켜기' : '소리 끄기');
+    }
+  } else if (action === 'report') {
+    reportTarget('video', item.id);
+  }
+}
+
 function reportTarget(type, id) {
   if (!requireLogin('신고 기능을 사용하려면 Roblox 로그인하세요.')) return;
   showModal(`<div class="eyebrow">SAFETY CENTER</div><h2>콘텐츠 신고</h2><p class="modal-sub">신고 내용은 운영진 검토를 위해 저장됩니다.</p>
@@ -1063,9 +1230,11 @@ async function doSearch() {
 async function init() {
   try {
     const data = await api('/api/bootstrap');
-    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.obsConfigured = true; state.rtmpServerConfigured = Boolean(data.rtmpServerConfigured); state.hlsPlaybackConfigured = Boolean(data.hlsPlaybackConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = Number(data.maxVideoDurationSeconds) || 1800;
+    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.persistentStorageConfigured = Boolean(data.persistentStorageConfigured); state.obsConfigured = true; state.rtmpServerConfigured = Boolean(data.rtmpServerConfigured); state.hlsPlaybackConfigured = Boolean(data.hlsPlaybackConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = Number(data.maxVideoDurationSeconds) || 1800;
   } catch (err) { toast(err.message, 'error'); }
   updateHeader();
+  const storageWarning = $('#momentStorageWarning');
+  if (storageWarning) storageWarning.classList.toggle('hidden', state.persistentStorageConfigured);
   await Promise.all([loadLives(), loadVideos()]);
   $('#loginBtn').addEventListener('click', () => {
     if (!state.robloxConfigured) { showRobloxSetup(); return; }
@@ -1108,11 +1277,16 @@ async function init() {
       if (name === 'admin') openAdminPanel();
       return;
     }
+    const momentAction = event.target.closest('[data-moment-action]');
+    if (momentAction) { event.preventDefault(); event.stopPropagation(); void handleMomentAction(momentAction); return; }
+    const momentVideo = event.target.closest('.moment-feed-video');
+    if (momentVideo) { event.preventDefault(); if (momentVideo.paused) momentVideo.play().catch(() => {}); else momentVideo.pause(); return; }
     const live = event.target.closest('[data-open-live]'); if (live) { const item = state.lives.find(x => x.id === live.dataset.openLive); if (item) openLive(item); return; }
     const video = event.target.closest('[data-open-video]'); if (video) { const item = state.videos.find(x => x.id === video.dataset.openVideo); if (item) openVideo(item); return; }
     const creator = event.target.closest('[data-profile]'); if (creator) { openProfile(creator.dataset.profile); return; }
   });
   if (new URLSearchParams(location.search).get('login') === 'success') { history.replaceState({}, '', '/'); toast('Roblox 계정이 연결되었습니다.'); }
+  if (location.hash.startsWith('#moments-')) setPage('moments');
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -101,3 +101,56 @@ html{background:#0f0f0f}body.yt-shell{background:#0f0f0f;color:#f1f1f1;font-fami
 /* Creator live controls: keep destructive end action visually separate from setup. */
 .btn-danger{background:#b83245;color:#fff;border:1px solid rgba(255,110,130,.45)}
 .btn-danger:hover{background:#d13b50}
+
+
+/* LANTERN Moments vertical short-video feed (v1.1.0). */
+#page-moments .moments-heading{margin-bottom:14px}
+#page-moments .moments-heading p{color:#aaa}
+.moment-feed{width:min(100%,520px);height:min(78dvh,820px);min-height:460px;margin:0 auto 14px;overflow-y:auto;overscroll-behavior:contain;scroll-snap-type:y mandatory;scrollbar-width:none;border-radius:18px}
+.moment-feed::-webkit-scrollbar{display:none}
+.moment-feed-slide{position:relative;width:100%;height:min(78dvh,820px);min-height:460px;aspect-ratio:9/16;max-width:520px;margin:0 auto 14px;overflow:hidden;isolation:isolate;background:#050505;border:1px solid #292929;border-radius:18px;scroll-snap-align:start;scroll-snap-stop:always}
+.moment-feed-video{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#050505}
+.moment-feed-shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,.12) 0%,transparent 35%,rgba(0,0,0,.15) 52%,rgba(0,0,0,.82) 100%)}
+.moment-feed-copy{position:absolute;left:20px;right:86px;bottom:22px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.65)}
+.moment-feed-tag{font-size:9px;letter-spacing:1.5px;font-weight:800;color:#d9eaff}
+.moment-feed-copy>strong{font-size:17px;line-height:1.35;overflow-wrap:anywhere}
+.moment-feed-copy>p{margin:0;font-size:12px;line-height:1.5;color:#eee;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
+.moment-feed-creator{border:0;padding:0;background:transparent;color:#fff;text-shadow:0 1px 4px #000;font-size:12px;font-weight:800;cursor:pointer}
+.moment-feed-creator span{margin-left:5px;color:#d0d0d0;font-weight:500}
+.moment-feed-rail{position:absolute;right:12px;bottom:22px;display:flex;flex-direction:column;align-items:center;gap:12px;z-index:3}
+.moment-feed-action{width:54px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:4px 2px;border:0;border-radius:12px;background:rgba(0,0,0,.25);color:#fff;text-shadow:0 1px 4px #000;cursor:pointer}
+.moment-feed-action:hover,.moment-feed-action.active{background:rgba(30,90,145,.72);color:#fff}
+.moment-feed-action:disabled{opacity:.6;cursor:wait}
+.moment-action-icon{font-size:24px;line-height:1}
+.moment-feed-action small{font-size:10px;font-weight:700;line-height:1.2}
+.moment-feed-tap-hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:5px 9px;border-radius:14px;background:rgba(0,0,0,.3);color:rgba(255,255,255,.6);font-size:9px;pointer-events:none;opacity:0;transition:opacity .2s}
+.moment-feed-slide:hover .moment-feed-tap-hint{opacity:1}
+.moments-safety-note{max-width:520px;margin:0 auto 18px}
+.moment-comments-modal{width:min(560px,100%)}
+.moment-comment-sheet-list{max-height:min(52dvh,520px);overflow-y:auto;padding:0 4px;margin:12px 0}
+.moment-comment-form{display:flex;gap:8px;align-items:center;padding-top:12px;border-top:1px solid #333}
+.moment-comment-form .field{flex:1;min-width:0}
+.moment-comment-form .btn{flex:0 0 auto}
+@media(max-width:700px){
+  #page-moments .moments-heading{margin:6px 0 10px;align-items:center}
+  #page-moments .moments-heading h1{font-size:19px}
+  #page-moments .moments-heading p{font-size:10px}
+  #page-moments .moments-heading .btn{font-size:10px;padding:7px 10px}
+  .moment-feed{width:min(100%,420px);height:calc(100dvh - 184px);min-height:430px;margin-bottom:10px}
+  .moment-feed-slide{height:calc(100dvh - 184px);min-height:430px;border-radius:14px}
+  .moment-feed-copy{left:14px;right:72px;bottom:16px}
+  .moment-feed-copy>strong{font-size:15px}
+  .moment-feed-copy>p{font-size:11px}
+  .moment-feed-rail{right:6px;bottom:14px;gap:8px}
+  .moment-feed-action{width:48px;min-height:46px}
+  .moment-action-icon{font-size:21px}
+  .moment-feed-action small{font-size:9px}
+}
+@media(max-width:460px){
+  .moment-feed{width:100%;height:calc(100dvh - 176px);min-height:390px}
+  .moment-feed-slide{height:calc(100dvh - 176px);min-height:390px;border-radius:12px}
+  .moment-feed-copy{left:12px;right:66px;bottom:12px}
+  .moment-feed-rail{right:4px;bottom:10px}
+}
+
+.storage-warning{max-width:760px;margin:0 auto 12px;padding:10px 13px;border:1px solid #6a5228;border-radius:9px;background:#241d12;color:#f0d5a1;font-size:11px;line-height:1.6}.storage-warning code{color:#ffe3a8;overflow-wrap:anywhere}

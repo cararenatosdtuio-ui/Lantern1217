@@ -1,4 +1,4 @@
-LANTERN : Roblox Live — OBS 스트림 키 빠른 설정 (v1.0.0)
+LANTERN : Roblox Live — OBS 스트림 키 빠른 설정 (v1.1.0)
 
 [1] 사이트에서 스트림 키 받기
 - Roblox 로그인

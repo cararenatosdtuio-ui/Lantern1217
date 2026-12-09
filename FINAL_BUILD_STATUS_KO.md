@@ -1,4 +1,11 @@
-# LANTERN : Roblox Live — v1.0.0 최종 패키지 상태
+# LANTERN : Roblox Live — v1.1.0 패키지 점검 상태
+
+## Moments 화면/상호작용 변경
+
+- Moments 페이지를 9:16 세로형 피드로 변경하고, 현재 화면에 들어온 영상만 자동 재생하도록 했습니다.
+- 각 영상에서 좋아요, 댓글, 크리에이터 팔로우, 링크 공유, 음소거 및 신고를 사용할 수 있습니다.
+- 댓글 창에는 Roblox 표시 이름과 @사용자 이름을 표시하고 댓글 좋아요/싫어요 반응을 제공합니다.
+- 댓글 제출 후 목록 재조회가 끝나면 완료 안내를 표시합니다.
 
 ## OBS RTMP 변경
 
@@ -21,6 +28,8 @@
 - Render Free는 영구 디스크를 제공하지 않으므로 재배포 후 영상 보존이 보장되지 않습니다. 지속 보존은 별도 영구 저장소가 필요합니다.
 
 ## 점검 상태
+
+- v1.1.0에서 `node --check server.js`, `node --check public/app.js` 통과
 
 - `node --check server.js` 통과
 - `node --check public/app.js` 통과

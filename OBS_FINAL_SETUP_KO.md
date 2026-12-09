@@ -1,4 +1,4 @@
-# LANTERN : Roblox Live — OBS 스트림 키 최종 설정 (v1.0.0)
+# LANTERN : Roblox Live — OBS 스트림 키 최종 설정 (v1.1.0)
 
 이 버전의 라이브 방송 기본 방식은 **OBS Studio → 사용자 지정 RTMP 서버 → LANTERN 발급 스트림 키**입니다. 방송 방을 만들면 스트림 키가 즉시 발급됩니다. 기존에 사이트 방송(WebRTC)으로 생성한 진행 중 세션도 `방송 설정 → OBS 방식으로 전환하고 스트림 키 발급`으로 같은 세션을 RTMP 방식으로 전환할 수 있습니다.
 
@@ -68,6 +68,10 @@ OBS Studio → `설정 → 방송`:
 - RTMP 평문 연결은 구간 암호화를 제공하지 않습니다. 공개 서비스에서는 TLS가 적용된 RTMPS 입력을 지원하는 MediaMTX/프록시를 권장합니다.
 
 ## 6. 연결이 안 될 때
+
+**중요:** 현재 Render 서비스 상태에서 `RTMP_SERVER_URL`과 `HLS_BASE_URL` 환경 변수가 확인되지 않았습니다. 따라서 스트림 키가 발급되더라도 지금 상태에서는 OBS 실방송 연결을 완료할 수 없습니다. 서버 주소가 `rtmp://YOUR_PUBLIC_IP_OR_DOMAIN:1935`로 표시되거나 “미디어 서버 연결 필요”가 보이면 실제 서버 연결 전입니다.
+
+
 
 - OBS 연결 실패: `RTMP_SERVER_URL`이 공인 IP/DDNS인지, 공유기 TCP 1935 포트포워딩과 Windows Firewall이 열렸는지 확인합니다.
 - OBS는 연결되지만 사이트에서 영상이 안 나옴: `HLS_BASE_URL`이 Quick Tunnel HTTPS 주소인지, 터널 창이 실행 중인지, `mediamtx.production.yml`의 `hlsAllowOrigins`에 `https://lantern-roblox-live.onrender.com`이 있는지 확인합니다.
