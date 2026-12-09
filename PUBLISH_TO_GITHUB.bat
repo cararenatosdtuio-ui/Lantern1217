@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title LANTERN : Roblox Live - v0.8.0 GitHub Publisher
+title LANTERN : Roblox Live - v0.9.0 GitHub Publisher
 
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0PUBLISH_TO_GITHUB.ps1"
 set "RESULT=%ERRORLEVEL%"

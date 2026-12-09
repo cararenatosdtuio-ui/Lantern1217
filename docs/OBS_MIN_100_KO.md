@@ -55,4 +55,4 @@ HLS_BASE_URL=https://media.example.com
 
 ## 현재 Render 사이트의 한계
 
-미디어 서버 주소가 Render 환경 변수에 실제로 등록되기 전에는 OBS 옵션을 비활성화합니다. 이 상태에서 `rtmp://localhost:1935`를 발급하면 시청자에게 연결되지 않으므로, 잘못된 연결 정보를 보여주지 않습니다.
+현재 Render 서비스에는 `RTMP_SERVER_URL`과 `HLS_BASE_URL`이 등록되어 있지 않으므로 OBS 옵션은 비활성화 상태입니다. `rtmp://localhost:1935`는 MediaMTX를 실행한 PC 안에서만 통하는 주소이며, 공개 사이트의 OBS 송출 주소로 사용할 수 없습니다. PC를 MediaMTX 서버로 사용할 경우 공유기에서 TCP 1935를 PC로 포트 포워딩하고 공인 IP/DDNS 주소를 `RTMP_SERVER_URL`로 설정해야 합니다. HLS용 HTTPS 터널 주소는 `HLS_BASE_URL`에 설정합니다. ISP의 CGNAT 환경에서는 포트 포워딩이 되지 않을 수 있어 공개 RTMP 포트를 지원하는 외부 VPS가 필요합니다.

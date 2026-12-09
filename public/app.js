@@ -117,7 +117,7 @@ async function loadLives() {
 }
 async function loadVideos(target = 'homeMomentGrid') {
   try {
-    const data = await api('/api/videos'); state.videos = data.items || [];
+    const data = await api('/api/videos', { cache: 'no-store' }); state.videos = data.items || [];
     const html = state.videos.length ? state.videos.map(momentCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
     $('#homeMomentGrid').innerHTML = html;
     if ($('#momentGrid')) $('#momentGrid').innerHTML = html;
@@ -605,12 +605,17 @@ async function showStudio() {
         });
       };
       const showActiveLiveManager = current => {
-        const isObs = current.transport !== 'webrtc';
+        const isObs = current.transport === 'rtmp';
         showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>진행 중인 방송 관리</h2><p class="modal-sub"><strong>${esc(current.title)}</strong></p><div class="stream-details"><div class="eyebrow">LIVE STATUS</div><p>${esc(current.status || '확인 중')} · ${isObs ? 'OBS 외부 송출' : '사이트 방송'}</p><p class="moderation-note">방송을 계속 진행하려면 이 창을 닫아도 됩니다. 방송 종료는 별도의 종료 메뉴에서만 실행됩니다.</p></div><div class="modal-actions"><button class="btn btn-primary" id="openLiveSettings">방송 설정</button><button class="btn btn-outline" id="closeLiveManager">닫기</button></div><div class="stream-details" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><p class="moderation-note">방송을 실제로 중단할 때만 아래 종료 기능을 사용하세요.</p><button class="btn btn-danger" id="openEndLive">방송 종료</button></div>`);
         $('#closeLiveManager').addEventListener('click', closeModal);
         $('#openEndLive').addEventListener('click', openEndConfirmation);
         $('#openLiveSettings').addEventListener('click', () => {
           if (!isObs) { openSiteBroadcastStudio({ ...current, maxViewers: state.maxLiveViewers }); return; }
+          if (!state.obsConfigured) {
+            showModal(`<div class="eyebrow">OBS SERVER NOT CONNECTED</div><h2>OBS 서버 연결이 필요합니다</h2><p class="modal-sub">현재 방송 세션은 유지되고 있습니다. 다만 사이트에 공개 MediaMTX 서버 주소가 아직 등록되지 않아 OBS 스트림 키를 발급할 수 없습니다.</p><div class="stream-details"><p><strong>Render 환경 변수</strong></p><p><code>RTMP_SERVER_URL</code> · OBS가 송출할 공개 RTMP 주소</p><p><code>HLS_BASE_URL</code> · 시청자에게 제공할 HTTPS HLS 주소</p><p class="moderation-note">미디어 서버가 먼저 연결되어야 OBS 설정을 사용할 수 있습니다. 서버 주소가 등록되기 전에는 스트림 키 버튼을 눌러도 방송이 연결되지 않습니다.</p></div><div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
+            $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
+            return;
+          }
           showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>방송 설정</h2><p class="modal-sub"><strong>${esc(current.title)}</strong> · OBS 외부 송출</p><div class="stream-details"><p><strong>OBS 설정 경로</strong></p><ol class="steps"><li>OBS Studio를 열고 설정 → 방송으로 이동합니다.</li><li>서비스를 <strong>사용자 지정</strong>으로 설정합니다.</li><li>아래 버튼으로 새 스트림 키를 발급받아 서버 주소와 함께 OBS에 입력합니다.</li><li>OBS에서 방송 시작을 누르면 LANTERN 라이브에 송출됩니다.</li></ol><p class="moderation-note">기존 키는 보안상 복구할 수 없습니다. 새 키를 발급하면 이전 키는 즉시 무효화됩니다. 이미 송출 중이라면 새 키를 OBS에 입력한 뒤 송출을 다시 연결하세요.</p><button class="btn btn-primary" id="issueStreamKey">새 스트림 키 발급 / 보기</button></div><div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
           $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
           $('#issueStreamKey').addEventListener('click', async () => {
@@ -649,7 +654,7 @@ async function showStudio() {
   showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">웹사이트에서 카메라·마이크 또는 PC 화면을 바로 방송하거나, 연결된 OBS 외부 송출을 선택할 수 있습니다.</p><div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label">방송 제목</label><input class="field" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label">방송 소개 (선택)</label><textarea class="field" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <label class="form-label">방송 방식</label><select class="field" name="transport"><option value="webrtc">사이트에서 바로 방송 (카메라 / 화면 공유)</option><option value="rtmp" ${state.obsConfigured ? '' : 'disabled'}>OBS 외부 방송 ${state.obsConfigured ? '' : '(미디어 서버 연결 필요)'}</option></select>
+    <label class="form-label">방송 방식</label><select class="field" name="transport">${state.obsConfigured ? '<option value="rtmp" selected>OBS 외부 방송</option><option value="webrtc">사이트에서 바로 방송 (카메라 / 화면 공유)</option>' : '<option value="webrtc" selected>사이트에서 바로 방송 (카메라 / 화면 공유)</option><option value="rtmp" disabled>OBS 외부 방송 (미디어 서버 연결 필요)</option>'}</select>
     ${state.obsConfigured ? '<p class="moderation-note">OBS 미디어 서버 주소 설정됨 · 서버 주소와 스트림 키를 발급합니다.</p>' : '<p class="moderation-note">OBS 송출 경로는 지원하지만 현재 공개 사이트에 RTMP/HLS 미디어 서버가 연결되어 있지 않습니다. 서버 연결 전까지 OBS 방송은 비활성화되어 있습니다.</p>'}
     <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
@@ -711,7 +716,7 @@ function showUpload() {
         <p class="moderation-note">편집은 이 브라우저에서 처리돼요. 원본 파일은 편집 버튼을 누르지 않으면 그대로 업로드할 수 있습니다. 대용량 영상은 PC 성능과 브라우저에 따라 시간이 걸릴 수 있어요.</p>
       </section>
       <div class="editor-upload-progress hidden" id="uploadProgressWrap"><div class="editor-progress-track"><span id="uploadProgressBar"></span></div><span id="uploadProgressText">업로드 준비 중...</span></div>
-      <p class="moderation-note">본인이 권리를 가진 영상만 업로드하세요. 저작권이 있는 음악·타인의 개인정보가 포함된 영상은 게시 전에 확인해 주세요. 업로드 영상은 검토 후 공개됩니다.</p>
+      <p class="moderation-note">업로드와 파일 검증이 끝나면 Moments에 즉시 공개됩니다. 본인이 권리를 가진 영상만 업로드하고, 저작권이 있는 음악·타인의 개인정보가 포함된 영상은 게시하지 마세요.</p>
       <div class="modal-actions"><button class="btn btn-primary" id="submitUpload" type="submit">영상 업로드</button><button class="btn btn-outline" type="button" id="cancelUpload">취소</button></div>
     </form>`);
 
@@ -1001,7 +1006,9 @@ function showUpload() {
       try { result = JSON.parse(xhr.responseText); } catch { result = { error: xhr.responseText || '업로드 실패' }; }
       submitButton.disabled = false; submitButton.textContent = '영상 업로드';
       if (xhr.status < 200 || xhr.status >= 300) return toast(result.error || '업로드 실패', 'error');
-      closeModal(); toast(result.message || '영상이 접수됐어요.'); loadVideos();
+      closeModal();
+      setPage('moments');
+      toast(result.message || '모먼트가 공개되었습니다.');
     };
     xhr.onerror = () => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; toast('네트워크 오류로 업로드하지 못했어요.', 'error'); };
     xhr.send(formData);
@@ -1011,7 +1018,7 @@ async function openAdminPanel() {
   if (!state.isAdmin) return toast('관리자 권한이 필요합니다.', 'error');
   try {
     const [data, support] = await Promise.all([api('/api/admin/pending'), api('/api/admin/support-requests')]);
-    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>영상 검토</h3><p class="modal-sub">승인한 영상만 Moments 공개 피드에 표시됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><button class="btn btn-primary" data-review="approve" data-id="${esc(v.id)}">승인</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
+    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">새 업로드는 즉시 공개됩니다. 이 목록은 이전 버전에서 남은 검토 대기 영상을 처리할 때 사용합니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><button class="btn btn-primary" data-review="approve" data-id="${esc(v.id)}">승인</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
     $$('[data-review]').forEach(button => button.addEventListener('click', async () => {
       try { await api(`/api/admin/videos/${encodeURIComponent(button.dataset.id)}/${button.dataset.review}`, { method: 'POST', body: '{}' }); button.closest('article').remove(); toast(button.dataset.review === 'approve' ? '영상이 공개 승인되었습니다.' : '영상이 거절되었습니다.'); if (!$('#pendingList article')) $('#pendingList').innerHTML = '<div class="empty-state">검토 대기 영상이 없습니다.</div>'; loadVideos(); }
       catch (err) { toast(err.message, 'error'); }

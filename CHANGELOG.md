@@ -1,3 +1,12 @@
+# v0.9.0 — Moments 즉시 공개 및 데이터 저장 경로 개선
+
+- 업로드 완료 즉시 영상 상태를 `approved`로 저장해 Moments 피드에 바로 노출.
+- 업로드 성공 후 Moments 화면으로 이동하고 캐시되지 않은 피드를 다시 불러오도록 수정.
+- `LANTERN_DATA_DIR` 환경 변수로 SQLite DB, Moments 파일, 세션 비밀키 위치를 영구 저장 디스크로 지정할 수 있도록 변경.
+- Render Free에서는 영구 저장이 불가능하다는 제한과 디스크 설정법을 한국어 안내로 추가.
+- OBS 스트림 키 오류를 실제 설정 상태에 맞는 안내로 구분하고, 미디어 서버가 준비되지 않으면 키 발급 시도 자체를 막도록 UI 개선.
+- OBS 미디어 서버 설정 필요사항을 문서화.
+
 # Changelog
 
 ## 0.8.2 - Creator live settings and separate end control

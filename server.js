@@ -21,7 +21,11 @@ const maxVideoDurationSeconds = 30 * 60;
 const MIN_LIVE_FOLLOWERS = 100;
 const ffprobeBinary = process.env.FFPROBE_PATH || ffprobeStatic?.path || 'ffprobe';
 const ROOT = __dirname;
-const DATA_DIR = path.join(ROOT, '.data');
+// Set LANTERN_DATA_DIR to a mounted persistent volume (for example /var/data/lantern).
+// Render Free does not provide persistent disks; without this setting, production data is ephemeral.
+const configuredDataDir = String(process.env.LANTERN_DATA_DIR || process.env.RENDER_DISK_PATH || '').trim();
+const DATA_DIR = configuredDataDir ? path.resolve(configuredDataDir) : path.join(ROOT, '.data');
+const HAS_CONFIGURED_PERSISTENT_STORAGE = Boolean(configuredDataDir);
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -39,9 +43,8 @@ function resolveSessionSecret() {
     return 'development-only-change-this-session-secret';
   }
 
-  // For a zero-configuration public demo, generate a cryptographically random
-  // secret once and keep it beside the SQLite session store. If the host resets
-  // its ephemeral .data directory, users may need to sign in again.
+  // Generate a cryptographically random secret beside the SQLite session store.
+  // For a durable production deployment, LANTERN_DATA_DIR must point at persistent storage.
   const secretFile = path.join(DATA_DIR, '.session-secret');
   try {
     const saved = fs.readFileSync(secretFile, 'utf8').trim();
@@ -51,7 +54,7 @@ function resolveSessionSecret() {
   const generated = crypto.randomBytes(48).toString('base64url');
   try {
     fs.writeFileSync(secretFile, generated, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    console.warn('SESSION_SECRET was generated locally. Sessions may reset if the host clears ephemeral storage.');
+    console.warn('SESSION_SECRET was generated locally. Sessions may reset if the host clears the data directory.');
     return generated;
   } catch (error) {
     if (error.code === 'EEXIST') {
@@ -333,7 +336,10 @@ function mediaServerConfig() {
 function hlsBase() { return mediaServerConfig().playbackBase || 'http://localhost:8888'; }
 
 // Health check is deliberately unauthenticated for local orchestration.
-app.get('/api/health', (req, res) => res.json({ ok: true, service: 'lantern-roblox-live', time: new Date().toISOString() }));
+app.get('/api/health', (req, res) => res.json({
+  ok: true, service: 'lantern-roblox-live', time: new Date().toISOString(),
+  storage: { persistentPathConfigured: HAS_CONFIGURED_PERSISTENT_STORAGE, dataDirectory: DATA_DIR }
+}));
 app.get('/api/bootstrap', (req, res) => {
   res.json({
     user: safeUser(req.session.userId ? db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.session.userId) : null),
@@ -570,6 +576,7 @@ app.delete('/api/channel-announcements/:id', requireAuth, requireCsrf, (req, res
 });
 
 app.get('/api/videos', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 24));
   const viewerId = req.session.userId || '';
   const rows = db.prepare(`SELECT v.id, v.creator_id, v.title, v.description, v.mime_type, v.source, v.created_at,
@@ -734,10 +741,12 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
 
   const id = makeId(12);
+  // Moments are published as soon as the upload and media validation finish.
+  // The existing report/moderation tools remain available for content-policy enforcement.
   db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`)
     .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', finalFile.size, source, originalName);
-  res.status(201).json({ ok: true, id, status: 'pending', source, message: '영상이 접수되었습니다. 검토 후 공개됩니다.' });
+  res.status(201).json({ ok: true, id, status: 'approved', source, mediaUrl: `/media/${encodeURIComponent(id)}`, message: '업로드가 완료되어 Moments에 바로 공개되었습니다.' });
 });
 
 app.get('/api/videos/:id/comments', (req, res) => {
@@ -852,10 +861,10 @@ app.post('/api/live', requireAuth, requireCsrf, async (req, res) => {
 app.post('/api/live/:id/stream-key', requireAuth, requireCsrf, (req, res) => {
   const live = db.prepare('SELECT id, stream_path, transport, status FROM lives WHERE id=? AND creator_id=?').get(req.params.id, req.session.userId);
   if (!live) return res.status(404).json({ error: '본인 방송 세션을 찾지 못했습니다.' });
-  if (live.transport !== 'rtmp') return res.status(400).json({ error: 'OBS 방송 세션에서만 스트림 키를 발급할 수 있습니다.' });
   if (live.status === 'ended') return res.status(409).json({ error: '종료된 방송입니다. 새 방송을 만들어 주세요.' });
   const mediaConfig = mediaServerConfig();
-  if (!mediaConfig.configured) return res.status(503).json({ error: 'OBS 미디어 서버 주소가 설정되지 않았습니다. Render의 RTMP_SERVER_URL과 HLS_BASE_URL 설정을 확인해 주세요.' });
+  if (!mediaConfig.configured) return res.status(503).json({ error: 'OBS 송출 서버가 아직 연결되지 않았습니다. Render 환경 변수 RTMP_SERVER_URL과 HLS_BASE_URL에 공개 MediaMTX 서버 주소를 등록해야 합니다. 현재 세션 문제가 아니라 OBS 미디어 서버 설정 문제입니다.' });
+  if (live.transport !== 'rtmp') return res.status(409).json({ error: '현재 방송은 사이트 자체 방송(WebRTC) 세션입니다. OBS 스트림 키는 OBS 방식으로 만든 방송 세션에만 연결할 수 있습니다. 현재 방송을 종료한 뒤 새 방송에서 OBS 외부 방송을 선택해 주세요.' });
   const publishKey = crypto.randomBytes(24).toString('base64url');
   db.prepare('UPDATE lives SET publish_key_hash=? WHERE id=? AND creator_id=?').run(sha256(publishKey), live.id, req.session.userId);
   res.json({
@@ -1129,5 +1138,8 @@ app.use((err, req, res, _next) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`LANTERN : Roblox Live is running at http://localhost:${PORT}`);
+  if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE) {
+    console.warn('WARNING: LANTERN_DATA_DIR is not configured. SQLite data and uploaded Moments are on ephemeral storage and can be lost on Render Free restarts/deploys.');
+  }
   if (!isConfigured()) console.warn('Roblox OAuth is not configured. Add ROBLOX_CLIENT_ID to enable Roblox login (PKCE client secret is optional).');
 });

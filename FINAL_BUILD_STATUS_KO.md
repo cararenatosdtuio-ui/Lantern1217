@@ -1,31 +1,31 @@
-# LANTERN : Roblox Live — v0.8.0 빌드 상태
+# LANTERN : Roblox Live — v0.9.0 빌드 상태
 
-## 이번 업데이트
+## 이번 수정
 
-- Roblox 표시 이름과 @사용자 이름을 댓글 작성자 정보로 표시
-- 댓글 좋아요/싫어요 및 계정별 반응 상태
-- Moments 영상 좋아요 상태/개수 표시
-- LANTERN 내부 크리에이터 팔로우, 팔로잉 목록, 채널 팔로워 수
-- Server-Sent Events(SSE) 기반 실시간 라이브 채팅
-- 기존 영상 업로드, 채널 공지, Roblox OAuth, WebRTC 방송, OBS/MediaMTX 연동 구성 유지
+- 새 Moments 업로드는 검증 완료 후 즉시 `approved`로 저장되어 공개 피드에 나타납니다.
+- 업로드 완료 후 Moments 화면으로 이동하고, 피드를 캐시 없이 다시 불러옵니다.
+- SQLite DB, 업로드 영상, 세션 키 저장 위치를 `LANTERN_DATA_DIR`로 지정할 수 있습니다.
+- Render Free에서 데이터가 사라지는 이유와 Persistent Disk 설정법을 한국어 안내에 추가했습니다.
+- OBS 스트림 키 요청은 미디어 서버 미설정과 방송 transport 불일치를 구분해 구체적인 오류로 응답합니다.
+- OBS 서버가 연결되지 않은 경우 UI에서 스트림 키 발급을 시도하지 않습니다. OBS 미디어 서버가 설정되면 새 방송 생성 시 OBS 방식이 기본 선택됩니다.
 
 ## 자동 점검
 
 - `node --check server.js` 통과
 - `node --check public/app.js` 통과
-- 내장 SQLite로 전체 스키마 생성 및 팔로우 테이블 insert/query smoke test 통과
-- ZIP 무결성 검사 통과
+- ZIP 생성 전 파일 구조와 주요 변경 지점 검사 필요
+- npm 의존성 설치가 이 실행 환경에서 시간 초과되어 Express 통합 테스트는 수행하지 못함
 
-## 아직 실제 환경에서 확인할 사항
+## 현재 공개 서비스에서 확인된 제한
 
-- npm 의존성 설치가 실행 환경에서 시간 초과되어 실제 Express 서버 통합 테스트는 미완료
-- 사이트에 새 코드를 게시하고 Render 자동 배포를 실행하는 작업은 이 환경에서 GitHub 저장소에 쓸 수 있는 인증이 없어 미완료
-- Render 환경 변수 목록에 `RTMP_SERVER_URL`, `HLS_BASE_URL`이 없어 OBS 외부 방송이 아직 비활성 상태
-- 실제 SSE 동시 접속/브라우저 테스트는 아직 미완료
-- 영상의 10초 업로드는 파일 크기 및 실제 업로드 대역폭에 따라 보장할 수 없음
+- Render 서비스는 `Free` 플랜이며 persistent disk가 없습니다. 환경 변수 이름 목록에도 `RTMP_SERVER_URL`, `HLS_BASE_URL`, `LANTERN_DATA_DIR`이 없습니다. 따라서 현재 운영 사이트에서 OBS 외부 방송과 배포 후 Moments 영구 보존은 아직 활성화되어 있지 않습니다.
+- Render Free의 파일 시스템은 재시작/재배포/절전 때 사라집니다. 무료 상태로는 소스 코드만 수정해서 영구 보존을 보장할 수 없습니다. `docs/PERSISTENT_STORAGE_KO.md` 설정이 필요합니다.
+- OBS는 공개 RTMP 인입과 HTTPS HLS를 제공하는 MediaMTX 서버가 필요합니다. `docs/OBS_MIN_100_KO.md` 참고.
+- 이 패키지는 아직 GitHub `main`에 게시되지 않았으며 Render 배포에도 반영되지 않았습니다.
+- 기존 Free 인스턴스에 이미 없어진 Moments 데이터는 이 소스 패키지에서 복구할 수 없습니다.
 
-## 배포 주의
+## 배포 스크립트
 
-이 소스 패키지를 만들었다고 GitHub 저장소나 Render의 공개 사이트가 자동 변경되지는 않습니다. GitHub `main`에 게시되면 기존 Render 서비스의 자동 배포가 이어지도록 구성되어 있습니다.
+Windows에서 압축을 풀고 `PUBLISH_TO_GITHUB.bat`를 실행하면 등록된 GitHub 저장소의 `main`에 변경사항을 게시합니다. GitHub 인증이 필요하며 Git Credential Manager가 브라우저 인증 창을 띄울 수 있습니다. 게시 성공 후 Render 자동 배포가 진행됩니다. 다만 영구 디스크 설정을 먼저 마친 후 배포해야 Moments 데이터 보존이 가능합니다.
 
-`.env`, `.data`, `node_modules`, 스트림 키 및 OAuth 비밀값은 패키지에서 제외합니다.
+`.env`, `.data`, `node_modules`, OAuth 비밀값, 스트림 키는 패키지에 포함하지 않습니다.

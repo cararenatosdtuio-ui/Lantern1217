@@ -1,13 +1,13 @@
 {
   "name": "lantern-roblox-live",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "private": true,
   "description": "LANTERN : Roblox Live - Roblox-connected video and livestream community platform",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js"
+    "check": "node --check server.js && node --check public/app.js"
   },
   "engines": {
     "node": ">=22.5"

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.8.1**입니다. (OBS 세션 종료 안정화, Roblox 팔로워 기준 명확화)
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.9.0**입니다. (Moments 즉시 공개, 영구 데이터 디렉터리 지원, OBS 연결 오류 구분)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
@@ -13,7 +13,7 @@ Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실�
 - 라이브 방송은 Roblox 팔로워 100명 이상만 가능하며 서버에서 방송 생성/송출을 각각 검증
 - YouTube 스타일의 동영상 탐색 UI: 고정 검색창, 좌측 사이드바, 카테고리 필터, 영상/라이브 카드, 통합 검색 결과
 - Roblox 공식 프로필로 이동하는 실제 팔로우 링크
-- Moments 동영상 업로드(기기 파일 선택), 검토 대기, 승인 후 공개 (Roblox 캡처 / OBS / 외부 영상 편집 프로그램)
+- Moments 동영상 업로드(기기 파일 선택), 업로드 검증 후 즉시 공개 (Roblox 캡처 / OBS / 외부 영상 편집 프로그램)
 - 상단 만들기 메뉴에서 영상 업로드, 채널 공지, 라이브 설정 및 시작 중 작업 선택
 - 채널 공지 작성/삭제 및 크리에이터 채널 페이지 공개 표시 (Roblox 로그인, CSRF 보호, 게시 속도 제한)
 - MP4·M4V·WebM·MOV 영상 업로드는 최대 30분까지 허용하며 브라우저와 서버에서 모두 길이를 검사
@@ -51,7 +51,7 @@ Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실�
 - 무료 공개 배포용 Render Blueprint와 단계별 한국어 안내를 추가했습니다.
 - Render 무료 데모의 대용량 업로드 위험을 줄이기 위해 업로드 한도를 100MB로 설정했습니다.
 
-Render 배포는 [`docs/RENDER_FREE_DEPLOY_KO.md`](docs/RENDER_FREE_DEPLOY_KO.md)를 따라 GitHub 저장소에 프로젝트를 올린 다음 Render에서 Blueprint를 적용합니다. GitHub/Render 계정 연결과 배포 승인은 계정 소유자가 직접 해야 합니다.
+Render 배포는 [`docs/RENDER_FREE_DEPLOY_KO.md`](docs/RENDER_FREE_DEPLOY_KO.md)를 따라 GitHub 저장소에 프로젝트를 올린 다음 Render에서 Blueprint를 적용합니다. 영구 데이터 저장은 [`docs/PERSISTENT_STORAGE_KO.md`](docs/PERSISTENT_STORAGE_KO.md)를 확인하세요. GitHub/Render 계정 연결과 배포 승인은 계정 소유자가 직접 해야 합니다.
 
 ## 0.5.0 — 영상 플랫폼 UI 개편
 
@@ -191,8 +191,7 @@ LANTERN의 `팔로우` 버튼은 이 웹사이트 안에서 크리에이터를 �
 - MP4, WebM, MOV, MKV, FLV, TS, AVI, M4V, MPEG 파일을 지원합니다. 단, 브라우저 편집 미리보기는 MP4/WebM/MOV 계열 파일이 더 적합합니다. MKV/FLV/TS/AVI는 서버에서 변환 후 공개할 수 있으나 업로드 전 브라우저 편집은 제한됩니다.
 - 영상 길이 제한은 30분이며 ffprobe로 서버에서 검사합니다. 파일 크기 제한은 별도이며 `.env`의 `MAX_UPLOAD_BYTES`로 조절합니다. Render 무료 배포 설정은 100MB입니다.
 - 라이브 방송 자격: Roblox 공개 팔로워 100명 이상. `GET /api/me/live-eligibility`에서 확인하고 `POST /api/live` 및 MediaMTX publish 인증에서 서버가 검증합니다.
-- 업로드 파일은 기본적으로 `pending` 상태입니다.
-- 운영자가 승인한 영상만 공개 피드와 `/media/:id`에서 재생됩니다.
+- 새 업로드는 파일 검증이 끝나면 `approved` 상태로 즉시 공개됩니다. 신고 및 운영 정책 위반 콘텐츠는 관리자 도구로 별도 조치합니다.
 - 운영자 Roblox User ID를 `.env`의 `ADMIN_ROBLOX_USER_IDS`에 쉼표로 입력합니다.
 
 이 MVP는 브라우저가 올린 파일을 서버 디스크에 저장합니다. 공개 운영에서는 S3 호환 Object Storage, 트랜스코딩/썸네일 생성, 바이러스 검사, 저작권 신고 처리 및 삭제 정책을 추가해야 합니다.
