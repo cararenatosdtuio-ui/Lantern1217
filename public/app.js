@@ -1,6 +1,6 @@
 'use strict';
 
-const state = { user: null, csrf: '', robloxConfigured: false, obsConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
+const state = { user: null, csrf: '', robloxConfigured: false, obsConfigured: true, rtmpServerConfigured: false, hlsPlaybackConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
 let liveChatSource = null;
 let currentLiveHls = null;
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -606,25 +606,19 @@ async function showStudio() {
       };
       const showActiveLiveManager = current => {
         const isObs = current.transport === 'rtmp';
-        showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>진행 중인 방송 관리</h2><p class="modal-sub"><strong>${esc(current.title)}</strong></p><div class="stream-details"><div class="eyebrow">LIVE STATUS</div><p>${esc(current.status || '확인 중')} · ${isObs ? 'OBS 외부 송출' : '사이트 방송'}</p><p class="moderation-note">방송을 계속 진행하려면 이 창을 닫아도 됩니다. 방송 종료는 별도의 종료 메뉴에서만 실행됩니다.</p></div><div class="modal-actions"><button class="btn btn-primary" id="openLiveSettings">방송 설정</button><button class="btn btn-outline" id="closeLiveManager">닫기</button></div><div class="stream-details" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><p class="moderation-note">방송을 실제로 중단할 때만 아래 종료 기능을 사용하세요.</p><button class="btn btn-danger" id="openEndLive">방송 종료</button></div>`);
+        showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>진행 중인 방송 관리</h2><p class="modal-sub"><strong>${esc(current.title)}</strong></p><div class="stream-details"><div class="eyebrow">LIVE STATUS</div><p>${esc(current.status || '확인 중')} · ${isObs ? 'OBS 외부 송출' : '사이트 방송 · OBS 송출로 전환 가능'}</p><p class="moderation-note">방송을 계속 진행하려면 이 창을 닫아도 됩니다. 방송 종료는 별도의 종료 메뉴에서만 실행됩니다.</p></div><div class="modal-actions"><button class="btn btn-primary" id="openLiveSettings">방송 설정</button><button class="btn btn-outline" id="closeLiveManager">닫기</button></div><div class="stream-details" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><p class="moderation-note">방송을 실제로 중단할 때만 아래 종료 기능을 사용하세요.</p><button class="btn btn-danger" id="openEndLive">방송 종료</button></div>`);
         $('#closeLiveManager').addEventListener('click', closeModal);
         $('#openEndLive').addEventListener('click', openEndConfirmation);
         $('#openLiveSettings').addEventListener('click', () => {
-          if (!isObs) { openSiteBroadcastStudio({ ...current, maxViewers: state.maxLiveViewers }); return; }
-          if (!state.obsConfigured) {
-            showModal(`<div class="eyebrow">OBS SERVER NOT CONNECTED</div><h2>OBS 서버 연결이 필요합니다</h2><p class="modal-sub">현재 방송 세션은 유지되고 있습니다. 다만 사이트에 공개 MediaMTX 서버 주소가 아직 등록되지 않아 OBS 스트림 키를 발급할 수 없습니다.</p><div class="stream-details"><p><strong>Render 환경 변수</strong></p><p><code>RTMP_SERVER_URL</code> · OBS가 송출할 공개 RTMP 주소</p><p><code>HLS_BASE_URL</code> · 시청자에게 제공할 HTTPS HLS 주소</p><p class="moderation-note">미디어 서버가 먼저 연결되어야 OBS 설정을 사용할 수 있습니다. 서버 주소가 등록되기 전에는 스트림 키 버튼을 눌러도 방송이 연결되지 않습니다.</p></div><div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
-            $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
-            return;
-          }
-          showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>방송 설정</h2><p class="modal-sub"><strong>${esc(current.title)}</strong> · OBS 외부 송출</p><div class="stream-details"><p><strong>OBS 설정 경로</strong></p><ol class="steps"><li>OBS Studio를 열고 설정 → 방송으로 이동합니다.</li><li>서비스를 <strong>사용자 지정</strong>으로 설정합니다.</li><li>아래 버튼으로 새 스트림 키를 발급받아 서버 주소와 함께 OBS에 입력합니다.</li><li>OBS에서 방송 시작을 누르면 LANTERN 라이브에 송출됩니다.</li></ol><p class="moderation-note">기존 키는 보안상 복구할 수 없습니다. 새 키를 발급하면 이전 키는 즉시 무효화됩니다. 이미 송출 중이라면 새 키를 OBS에 입력한 뒤 송출을 다시 연결하세요.</p><button class="btn btn-primary" id="issueStreamKey">새 스트림 키 발급 / 보기</button></div><div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
+          showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>방송 설정</h2><p class="modal-sub"><strong>${esc(current.title)}</strong> · OBS 외부 송출</p><div class="stream-details"><p><strong>OBS 설정 경로</strong></p><ol class="steps"><li>OBS Studio를 열고 설정 → 방송으로 이동합니다.</li><li>서비스를 <strong>사용자 지정</strong>으로 설정합니다.</li><li>아래 버튼으로 스트림 키를 발급받아 서버 주소와 함께 OBS에 입력합니다.</li><li>OBS에서 방송 시작을 누르면 LANTERN 라이브에 송출됩니다.</li></ol>${isObs ? '<p class="moderation-note">키는 보안상 다시 표시할 수 없어 새 키를 발급합니다. 기존 OBS 송출 중에는 새 키 발급 후 OBS에 새 키를 입력하고 송출을 재시작하세요.</p>' : '<p class="moderation-note">현재 웹 방송 세션을 OBS RTMP 송출 방식으로 전환합니다. 변환하면 기존 브라우저 송출은 중단되고 OBS 연결을 기다립니다.</p>'}<button class="btn btn-primary" id="issueStreamKey">${isObs ? '새 스트림 키 발급 / 보기' : 'OBS 방식으로 전환하고 스트림 키 발급'}</button></div><div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
           $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
           $('#issueStreamKey').addEventListener('click', async () => {
             const button = $('#issueStreamKey'); if (button) button.disabled = true;
             try {
               const keys = await api(`/api/live/${encodeURIComponent(current.id)}/stream-key`, { method: 'POST', body: '{}' });
-              showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 연결 정보</h2><p class="modal-sub">아래 정보를 OBS Studio → 설정 → 방송 → 서비스: 사용자 지정에 입력하세요.</p><div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="renewedRtmpServer">${esc(keys.rtmpServer)}</code><button data-copy="renewedRtmpServer">복사</button></div><label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="renewedStreamKey">${esc(keys.streamKey)}</code><button data-copy="renewedStreamKey">복사</button></div><label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(keys.playbackUrl)}</code></div></div><p class="moderation-note">${esc(keys.warning)} 스트림 키를 다른 사람에게 공유하지 마세요.</p><div class="modal-actions"><button class="btn btn-primary" id="keysDone">확인</button></div>`);
+              showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 연결 정보</h2><p class="modal-sub">아래 정보를 OBS Studio → 설정 → 방송 → 서비스: 사용자 지정에 입력하세요.</p><div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="renewedRtmpServer">${esc(keys.rtmpServer)}</code><button data-copy="renewedRtmpServer">복사</button></div><label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="renewedStreamKey">${esc(keys.streamKey)}</code><button data-copy="renewedStreamKey">복사</button></div>${keys.playbackUrl ? `<label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(keys.playbackUrl)}</code></div>` : ''}</div><p class="moderation-note">${esc(keys.warning)} 스트림 키를 다른 사람에게 공유하지 마세요.</p>${keys.setupMessage ? `<div class="moderation-note"><strong>미디어 서버 연결 필요</strong><br>${esc(keys.setupMessage)}<br><code>RTMP_SERVER_URL</code> 및 <code>HLS_BASE_URL</code> 설정 가이드는 ZIP의 <code>OBS_FINAL_SETUP_KO.md</code>를 확인하세요.</div>` : ''}${keys.switchedFromWebRtc ? '<p class="moderation-note">이 방송 세션을 OBS RTMP 방식으로 전환했습니다.</p>' : ''}<div class="modal-actions"><button class="btn btn-primary" id="keysDone">확인</button></div>`);
               $$('[data-copy]').forEach(copyButton => copyButton.addEventListener('click', async () => { const value = $(`#${copyButton.dataset.copy}`).textContent; await navigator.clipboard.writeText(value); toast('복사했습니다.'); }));
-              $('#keysDone').addEventListener('click', () => showActiveLiveManager(current));
+              $('#keysDone').addEventListener('click', () => showActiveLiveManager({ ...current, transport: 'rtmp', status: 'starting' }));
             } catch (err) { toast(err.message, 'error'); if (button) button.disabled = false; }
           });
         });
@@ -651,11 +645,11 @@ async function showStudio() {
     return;
   }
 
-  showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">웹사이트에서 카메라·마이크 또는 PC 화면을 바로 방송하거나, 연결된 OBS 외부 송출을 선택할 수 있습니다.</p><div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
+  showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">OBS Studio에서 서버 주소와 LANTERN 스트림 키를 입력해 외부 RTMP 방송을 시작합니다.</p><div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label">방송 제목</label><input class="field" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label">방송 소개 (선택)</label><textarea class="field" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <label class="form-label">방송 방식</label><select class="field" name="transport">${state.obsConfigured ? '<option value="rtmp" selected>OBS 외부 방송</option><option value="webrtc">사이트에서 바로 방송 (카메라 / 화면 공유)</option>' : '<option value="webrtc" selected>사이트에서 바로 방송 (카메라 / 화면 공유)</option><option value="rtmp" disabled>OBS 외부 방송 (미디어 서버 연결 필요)</option>'}</select>
-    ${state.obsConfigured ? '<p class="moderation-note">OBS 미디어 서버 주소 설정됨 · 서버 주소와 스트림 키를 발급합니다.</p>' : '<p class="moderation-note">OBS 송출 경로는 지원하지만 현재 공개 사이트에 RTMP/HLS 미디어 서버가 연결되어 있지 않습니다. 서버 연결 전까지 OBS 방송은 비활성화되어 있습니다.</p>'}
+    <input type="hidden" name="transport" value="rtmp"><div class="eyebrow">BROADCAST METHOD</div><p><strong>OBS 외부 방송 · RTMP 스트림 키</strong></p>
+    <p class="moderation-note">OBS를 선택하면 방송 방과 스트림 키를 발급합니다. 실제 송출에는 공개 MediaMTX 서버가 필요하며, 서버 연결 상태와 관계없이 키는 이 단계에서 발급됩니다.</p>
     <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
   $('#liveForm').addEventListener('submit', async event => {
@@ -666,12 +660,13 @@ async function showStudio() {
         openSiteBroadcastStudio(result);
         return;
       }
-      showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 방송 연결 정보</h2><p class="modal-sub">아래 정보를 OBS의 설정 → 방송에 입력하세요. 스트림 키는 이 화면을 닫으면 다시 표시되지 않습니다.</p>
+      showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 방송 연결 정보</h2><p class="modal-sub">아래 정보를 OBS Studio → 설정 → 방송 → 서비스: 사용자 지정에 입력하세요. 스트림 키는 이 화면을 닫으면 다시 표시되지 않습니다.</p>
         <div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="rtmpServerText">${esc(result.rtmpServer)}</code><button data-copy="rtmpServerText">복사</button></div>
         <label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="streamKeyText">${esc(result.streamKey)}</code><button data-copy="streamKeyText">복사</button></div>
-        <label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(result.playbackUrl)}</code></div></div>
+        ${result.playbackUrl ? `<label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(result.playbackUrl)}</code></div>` : ''}</div>
         <ol class="steps"><li>OBS Studio → 설정 → 방송에서 서비스는 <strong>사용자 지정</strong>을 선택합니다.</li><li>서버와 스트림 키를 각각 입력합니다.</li><li>OBS에서 방송 시작을 누른 뒤 LANTERN LIVE 라이브 탭에서 확인합니다.</li></ol>
         <p class="moderation-note">${esc(result.warning)} OBS에서 방송을 시작하면 LANTERN 라이브에 표시됩니다. 방송 설정 창을 닫아도 방송 세션은 유지됩니다. 스트림 키는 비밀번호처럼 취급하고 외부에 공유하지 마세요.</p>
+        ${result.setupMessage ? `<div class="moderation-note"><strong>실제 송출 전 미디어 서버 설정 필요</strong><br>${esc(result.setupMessage)} ZIP의 <code>OBS_FINAL_SETUP_KO.md</code>를 먼저 확인하세요. 설정 전에는 OBS에서 연결할 수 없습니다.</div>` : ''}
         <div class="modal-actions"><button class="btn btn-primary" id="finishSetup">설정 완료</button></div>`);
       $$('[data-copy]').forEach(button => button.addEventListener('click', async () => { const text = $(`#${button.dataset.copy}`).textContent; await navigator.clipboard.writeText(text); toast('복사했습니다.'); }));
       $('#finishSetup').addEventListener('click', () => { closeModal(); loadLives(); setPage('live'); });
@@ -1068,7 +1063,7 @@ async function doSearch() {
 async function init() {
   try {
     const data = await api('/api/bootstrap');
-    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.obsConfigured = Boolean(data.obsConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = Number(data.maxVideoDurationSeconds) || 1800;
+    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.obsConfigured = true; state.rtmpServerConfigured = Boolean(data.rtmpServerConfigured); state.hlsPlaybackConfigured = Boolean(data.hlsPlaybackConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = Number(data.maxVideoDurationSeconds) || 1800;
   } catch (err) { toast(err.message, 'error'); }
   updateHeader();
   await Promise.all([loadLives(), loadVideos()]);

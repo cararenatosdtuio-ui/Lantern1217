@@ -1,31 +1,35 @@
-# LANTERN : Roblox Live — v0.9.0 빌드 상태
+# LANTERN : Roblox Live — v1.0.0 최종 패키지 상태
 
-## 이번 수정
+## OBS RTMP 변경
 
-- 새 Moments 업로드는 검증 완료 후 즉시 `approved`로 저장되어 공개 피드에 나타납니다.
-- 업로드 완료 후 Moments 화면으로 이동하고, 피드를 캐시 없이 다시 불러옵니다.
-- SQLite DB, 업로드 영상, 세션 키 저장 위치를 `LANTERN_DATA_DIR`로 지정할 수 있습니다.
-- Render Free에서 데이터가 사라지는 이유와 Persistent Disk 설정법을 한국어 안내에 추가했습니다.
-- OBS 스트림 키 요청은 미디어 서버 미설정과 방송 transport 불일치를 구분해 구체적인 오류로 응답합니다.
-- OBS 서버가 연결되지 않은 경우 UI에서 스트림 키 발급을 시도하지 않습니다. OBS 미디어 서버가 설정되면 새 방송 생성 시 OBS 방식이 기본 선택됩니다.
+- 새 방송은 OBS 외부 송출(RTMP)을 기본 선택합니다. 방송 방 생성 응답에 서버 주소와 스트림 키를 반환합니다.
+- Render 미디어 서버 주소가 아직 등록되지 않아도 키 발급은 막지 않습니다. 이 경우 `rtmp://YOUR_PUBLIC_IP_OR_DOMAIN:1935` 자리표시자를 보여주고 실제 송출을 위해 설정해야 할 사항을 함께 표시합니다.
+- 기존 사이트 방송(WebRTC) 세션에서 `방송 설정`을 열어 OBS RTMP 방식으로 전환하고 새 키를 발급할 수 있습니다. 이 전환은 기존 브라우저 송출을 중단하고 OBS 접속을 기다립니다.
+- 키 재발급은 이전 키를 즉시 무효화합니다. 키 원문은 해시로만 DB에 저장되며 재표시할 수 없어 새로 발급합니다.
+- 방송 설정 화면을 닫아도 방송 방은 유지되며, 방송 종료는 별도 버튼과 확인 단계로만 진행됩니다.
 
-## 자동 점검
+## 실제 송출에 반드시 필요한 설정
+
+- 스트림 키 발급과 외부 미디어 서버 수신은 별개입니다. Render Free 웹 서비스는 공개 RTMP TCP 1935를 직접 받을 수 없으므로 별도 공개 MediaMTX 서버가 필요합니다.
+- Windows PC용 `START_PC_MEDIA_SERVER.bat`, HLS HTTPS 터널용 `START_HLS_TUNNEL.bat`, `docker-compose.media-server.yml`, `mediamtx/mediamtx.production.yml`을 포함했습니다. CGNAT 환경에서 사용할 VPS용 Docker Compose와 Caddy 자동 HTTPS 설정도 추가했습니다.
+- 실제 송출 전에 Render 환경 변수 `RTMP_SERVER_URL`(공인 IP/DDNS와 TCP 1935) 및 `HLS_BASE_URL`(HTTPS HLS 주소)을 설정하고 재배포해야 합니다. Quick Tunnel은 HLS HTTP만 연결하며 RTMP 포트는 공유기 포트포워딩 또는 공개 VPS가 필요합니다.
+- 상세 설명: `OBS_FINAL_SETUP_KO.md`
+
+## Moments 및 저장 데이터
+
+- v0.9.0에서 추가한 Moments 즉시 공개와 `LANTERN_DATA_DIR` 저장 경로 지원을 유지했습니다.
+- Render Free는 영구 디스크를 제공하지 않으므로 재배포 후 영상 보존이 보장되지 않습니다. 지속 보존은 별도 영구 저장소가 필요합니다.
+
+## 점검 상태
 
 - `node --check server.js` 통과
 - `node --check public/app.js` 통과
-- ZIP 생성 전 파일 구조와 주요 변경 지점 검사 필요
-- npm 의존성 설치가 이 실행 환경에서 시간 초과되어 Express 통합 테스트는 수행하지 못함
+- `docker-compose.yml`, `docker-compose.media-server.yml`, `docker-compose.vps.yml`, MediaMTX YAML, Render Blueprint YAML 파싱 통과
+- 배포 전 ZIP 내부 파일/설정 점검 수행
+- 이 환경에서는 외부 RTMP 송출, OBS 연결, Cloudflare/공유기 포트포워딩, 실제 사이트 계정으로 실시간 송출 테스트를 할 수 없습니다. Docker가 이 빌드 환경에 설치되어 있지 않아 컨테이너 실행 통합 테스트는 하지 못했습니다. 따라서 실제 방송 성공을 검증했다고 주장하지 않습니다.
 
-## 현재 공개 서비스에서 확인된 제한
+## 게시
 
-- Render 서비스는 `Free` 플랜이며 persistent disk가 없습니다. 환경 변수 이름 목록에도 `RTMP_SERVER_URL`, `HLS_BASE_URL`, `LANTERN_DATA_DIR`이 없습니다. 따라서 현재 운영 사이트에서 OBS 외부 방송과 배포 후 Moments 영구 보존은 아직 활성화되어 있지 않습니다.
-- Render Free의 파일 시스템은 재시작/재배포/절전 때 사라집니다. 무료 상태로는 소스 코드만 수정해서 영구 보존을 보장할 수 없습니다. `docs/PERSISTENT_STORAGE_KO.md` 설정이 필요합니다.
-- OBS는 공개 RTMP 인입과 HTTPS HLS를 제공하는 MediaMTX 서버가 필요합니다. `docs/OBS_MIN_100_KO.md` 참고.
-- 이 패키지는 아직 GitHub `main`에 게시되지 않았으며 Render 배포에도 반영되지 않았습니다.
-- 기존 Free 인스턴스에 이미 없어진 Moments 데이터는 이 소스 패키지에서 복구할 수 없습니다.
+`PUBLISH_TO_GITHUB.bat`을 실행하면 설정된 GitHub 저장소 `main` 브랜치에 프로젝트를 게시할 수 있습니다. GitHub 인증 및 게시 승인이 필요합니다. 새 커밋이 들어가면 Render가 자동 배포를 시작합니다.
 
-## 배포 스크립트
-
-Windows에서 압축을 풀고 `PUBLISH_TO_GITHUB.bat`를 실행하면 등록된 GitHub 저장소의 `main`에 변경사항을 게시합니다. GitHub 인증이 필요하며 Git Credential Manager가 브라우저 인증 창을 띄울 수 있습니다. 게시 성공 후 Render 자동 배포가 진행됩니다. 다만 영구 디스크 설정을 먼저 마친 후 배포해야 Moments 데이터 보존이 가능합니다.
-
-`.env`, `.data`, `node_modules`, OAuth 비밀값, 스트림 키는 패키지에 포함하지 않습니다.
+`.env`, `.data`, `node_modules`, OAuth 비밀값 및 실제 스트림 키는 ZIP에 포함하지 않습니다.

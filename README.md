@@ -2,12 +2,12 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.9.0**입니다. (Moments 즉시 공개, 영구 데이터 디렉터리 지원, OBS 연결 오류 구분)
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v1.0.0**입니다. (Moments 즉시 공개, 데이터 디렉터리 설정, OBS 스트림 키 발급 및 RTMP 전환)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
 - WebRTC 신호 서버, 방송자 하트비트, 시청자 참여/퇴장 및 기본 3명 시청 제한
-- OBS RTMP → MediaMTX → HLS 방송 경로 및 OBS 연결 상태 확인
+- LANTERN에서 OBS 스트림 키 즉시 발급/재발급, 기존 방송 세션의 OBS RTMP 전환, MediaMTX RTMP → HLS 경로
 - Roblox 사용자 ID 기반 크리에이터 채널
 - Roblox 공개 팔로워 수 조회(실패 시 `—` 표시)
 - 라이브 방송은 Roblox 팔로워 100명 이상만 가능하며 서버에서 방송 생성/송출을 각각 검증
@@ -83,6 +83,18 @@ Render 배포는 [`docs/RENDER_FREE_DEPLOY_KO.md`](docs/RENDER_FREE_DEPLOY_KO.md
 - 클릭 순서와 Roblox OAuth 설정은 [`docs/RENDER_FREE_DEPLOY_KO.md`](docs/RENDER_FREE_DEPLOY_KO.md)에 있습니다.
 - 무료 서버는 공개 데모용입니다. 로컬 SQLite와 업로드 파일은 영구 저장이 보장되지 않습니다. Render 무료 대역폭 한도를 넘으면 추가 사용료가 생길 수 있으므로 사용량을 확인하세요.
 
+## OBS 스트림 키 발급과 실제 송출 (최종)
+
+1. Roblox 로그인 후 `만들기 → 라이브 설정 및 시작`을 엽니다.
+2. 제목을 입력하고 `OBS 외부 방송 · RTMP 스트림 키`로 방송 방을 만듭니다.
+3. LANTERN이 계정별 스트림 키를 발급합니다. OBS의 `설정 → 방송 → 서비스: 사용자 지정`에 서버 주소와 스트림 키를 각각 붙여 넣습니다.
+4. OBS에서 `방송 시작`을 누르면 MediaMTX가 LANTERN API에 키를 검증하고 HLS 시청 경로를 제공합니다.
+5. 진행 중인 방송은 크리에이터 스튜디오의 `방송 설정`에서 키를 재발급할 수 있습니다. 새 키를 발급하면 이전 키는 무효화됩니다. 방송 종료는 별도의 종료 버튼으로만 진행합니다.
+
+**공개 사이트의 실제 송출에는 공개 RTMP 수신 서버가 반드시 필요합니다.** Render Web Service는 웹 앱을 위한 HTTP 포트로 외부 트래픽을 받으며, 현재 Render Free 서비스 하나만으로 OBS RTMP TCP 1935를 수신할 수 없습니다. 이 패키지에는 Windows PC 테스트/방송용 MediaMTX 구성, HTTPS HLS Quick Tunnel 스크립트, 그리고 공인 IP가 있는 VPS에서 Caddy 자동 HTTPS를 사용하는 구성(`docker-compose.vps.yml`, `Caddyfile`)이 포함됩니다.
+
+전체 절차와 CGNAT 대안은 [`OBS_FINAL_SETUP_KO.md`](OBS_FINAL_SETUP_KO.md)를, 1페이지 안내는 [`OBS_STREAM_KEY_QUICK_START_KO.txt`](OBS_STREAM_KEY_QUICK_START_KO.txt)를 참고하세요.
+
 ## 1. 빠른 실행 (Windows 11)
 
 ### 가장 쉬운 방식: Docker Desktop 사용
@@ -139,45 +151,15 @@ LANTERN의 `팔로우` 버튼은 이 웹사이트 안에서 크리에이터를 �
 
 무료 공개 배포는 [Render 무료 배포 가이드](docs/RENDER_FREE_DEPLOY_KO.md)를 참고하세요. 이 프로젝트는 Render 무료 Web Service용 Blueprint를 포함합니다. 무료 인스턴스는 절전될 수 있고 로컬 SQLite/업로드 파일이 재시작·재배포 때 사라질 수 있어 테스트용입니다.
 
-## 5. OBS 라이브 방송
+## 5. OBS 라이브 방송 (스트림 키 발급)
 
-### Windows 11 PC를 미디어 서버로 사용하는 방법 (개인 방송용)
+- LANTERN 방송 생성의 기본값은 **OBS 외부 방송**입니다. 방송 방을 만들면 서버 주소와 스트림 키가 즉시 발급됩니다.
+- 기존에 웹 방송(WebRTC)으로 생성한 진행 중 세션도 `방송 설정 → OBS 방식으로 전환하고 스트림 키 발급`으로 RTMP 모드로 바꿀 수 있습니다. 방을 삭제하거나 새로 만들 필요가 없습니다.
+- OBS Studio → `설정 → 방송`에서 서비스 `사용자 지정`을 고르고 LANTERN이 발급한 서버 주소와 스트림 키를 각각 붙여 넣습니다.
+- MediaMTX는 OBS RTMP를 인증하고 HLS로 전달합니다. 스트림 키는 비밀번호이며 새 키를 발급하면 이전 키는 즉시 무효화됩니다.
+- **키 발급과 실제 송출은 별개입니다.** Render Free 웹 서비스만으로는 공개 RTMP TCP 1935를 받을 수 없으므로, 별도 MediaMTX 서버가 필요합니다. 이 패키지에는 Windows PC MediaMTX 실행 스크립트와 설정 문서가 들어 있습니다.
 
-현재 Render 웹사이트는 RTMP TCP 1935를 직접 받을 수 없으므로, 방송하는 Windows PC에서 MediaMTX를 실행할 수 있습니다. 이 구성은 **OBS가 실행되는 같은 PC에서 방송할 때** 사용하는 개인 방송용 구성입니다.
-
-1. Docker Desktop을 설치하고 실행합니다.
-2. `START_PC_MEDIA_SERVER.bat`을 실행합니다. MediaMTX가 RTMP `localhost:1935`와 HLS `localhost:8888`에서 시작됩니다.
-3. 시청자가 외부 인터넷에서 HLS를 볼 수 있게 하려면 HTTPS 터널이 필요합니다. Cloudflare Tunnel의 임시 Quick Tunnel을 사용할 경우 `cloudflared.exe`를 PATH에 등록한 뒤 `START_HLS_TUNNEL.bat`을 실행합니다. 콘솔에 표시되는 `https://....trycloudflare.com` 주소를 복사합니다. Quick Tunnel 주소는 임시 주소이며 재시작하면 바뀔 수 있습니다.
-4. Render Dashboard → `lantern-roblox-live` → Environment에서 다음 값을 설정합니다. `HLS_BASE_URL`에는 방금 받은 HTTPS 주소를 넣고, `RTMP_SERVER_URL`은 OBS가 같은 PC에서 실행될 때만 아래처럼 설정합니다.
-
-   ```text
-   RTMP_SERVER_URL=rtmp://localhost:1935
-   HLS_BASE_URL=https://여기에-임시-터널-주소
-   ```
-
-5. Render 서비스를 재배포한 뒤 LANTERN에서 OBS 방송 정보를 발급하고 OBS에 입력합니다.
-6. PC가 켜져 있고 Docker와 터널이 실행 중일 때만 외부 시청이 가능합니다. 방송이 끝나면 `STOP_PC_MEDIA_SERVER.bat`으로 MediaMTX를 중지할 수 있습니다.
-
-**주의:** Quick Tunnel은 임시 테스트/개인 방송용입니다. 주소 변경, PC 절전·종료, 인터넷 업로드 속도, 공유기/통신사 정책에 따라 방송이 끊길 수 있습니다. 여러 크리에이터가 각자 OBS로 송출하는 공개 플랫폼 운영에는 고정 도메인과 상시 가동 미디어 서버가 필요합니다. HLS 주소는 공개 재생 주소이므로 스트림 키나 비밀값을 URL에 넣지 마세요.
-
-
-1. Roblox 로그인 후 공개 팔로워 수가 100명 이상인지 확인합니다. 이 제한은 OBS와 브라우저 방송 모두에 적용됩니다. 서버도 방송 생성과 OBS 송출 인증 단계에서 다시 검사합니다.
-2. 사이트에서 `방송 시작`을 누르고 방송 제목을 입력해 송출 정보를 발급받습니다.
-3. OBS → 설정 → 방송에서 서비스 `사용자 지정`을 선택합니다.
-4. 서버와 스트림 키를 각각 입력합니다.
-5. 화면 캡처 소스로 Roblox 또는 Minecraft 등 PC 게임을 추가합니다.
-6. OBS에서 방송 시작을 누르고 LANTERN의 라이브 탭에서 확인합니다.
-
-개발용 OBS 권장 시작 설정:
-
-- 인코더: 하드웨어 인코더가 가능하면 우선 사용, 문제가 있으면 x264 veryfast
-- 출력 해상도: 1280×720
-- 프레임: 30 FPS
-- 비디오 비트레이트: 업로드 대역폭에 맞춰 2500~4500 Kbps부터 시험
-- 키프레임 간격: 2초
-- 오디오: AAC, 128 Kbps
-
-로컬 Docker 주소는 같은 컴퓨터에서만 쓸 수 있습니다. 공개 서비스의 OBS 방송에는 별도의 인터넷 공개 MediaMTX 서버/VPS가 필요합니다. Render 무료 웹 서비스는 공개 HTTP 포트 하나만 전달하므로 RTMP 인입 TCP 1935를 직접 받을 수 없습니다. 미디어 서버 설정, HTTPS HLS 프록시, Render 환경 변수는 `docs/OBS_MIN_100_KO.md`를 참고하세요. 미디어 서버 주소가 설정되지 않으면 OBS 선택 항목은 비활성화됩니다. 프로덕션에서는 HLS 전송 비용과 CDN 비용이 발생할 수 있습니다.
+전체 설정 순서는 [`OBS_FINAL_SETUP_KO.md`](OBS_FINAL_SETUP_KO.md)를 참고하세요. 공유기 TCP 1935 포트포워딩 및 Render `RTMP_SERVER_URL`, `HLS_BASE_URL` 설정을 완료해야 외부 OBS 송출과 사이트 HLS 재생이 실제로 동작합니다. CGNAT 환경이라 포트포워딩이 불가능하면 공인 IP가 있는 VPS/미디어 서버를 이용해야 합니다.
 
 ## 6. Moments 촬영 및 업로드
 

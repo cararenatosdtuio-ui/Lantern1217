@@ -326,12 +326,20 @@ function mediaServerConfig() {
   const production = process.env.NODE_ENV === 'production';
   const rtmpServer = String(process.env.RTMP_SERVER_URL || (production ? '' : 'rtmp://localhost:1935')).trim().replace(/\/$/, '');
   const playbackBase = String(process.env.HLS_BASE_URL || (production ? '' : 'http://localhost:8888')).trim().replace(/\/$/, '');
-  let validRtmp = false;
-  let validHls = false;
-  try { const u = new URL(rtmpServer); validRtmp = ['rtmp:', 'rtmps:'].includes(u.protocol) && Boolean(u.hostname); } catch {}
-  try { const u = new URL(playbackBase); validHls = ['http:', 'https:'].includes(u.protocol) && Boolean(u.hostname); } catch {}
-  const configured = validRtmp && validHls && (!production || (Boolean(process.env.RTMP_SERVER_URL?.trim()) && Boolean(process.env.HLS_BASE_URL?.trim())));
-  return { configured, rtmpServer, playbackBase };
+  let rtmpConfigured = false;
+  let hlsConfigured = false;
+  try { const u = new URL(rtmpServer); rtmpConfigured = ['rtmp:', 'rtmps:'].includes(u.protocol) && Boolean(u.hostname); } catch {}
+  try { const u = new URL(playbackBase); hlsConfigured = ['http:', 'https:'].includes(u.protocol) && Boolean(u.hostname); } catch {}
+  // OBS session/key creation must not depend on infrastructure being configured.
+  // The app issues the credential now and clearly reports which public endpoints are still missing.
+  const configured = rtmpConfigured && hlsConfigured;
+  return { configured, rtmpConfigured, hlsConfigured, rtmpServer, playbackBase };
+}
+function obsServerAddress(mediaConfig = mediaServerConfig()) {
+  return mediaConfig.rtmpServer || 'rtmp://YOUR_PUBLIC_IP_OR_DOMAIN:1935';
+}
+function obsPlaybackAddress(streamPath, mediaConfig = mediaServerConfig()) {
+  return mediaConfig.hlsConfigured ? `${mediaConfig.playbackBase}/${streamPath}/index.m3u8` : null;
 }
 function hlsBase() { return mediaServerConfig().playbackBase || 'http://localhost:8888'; }
 
@@ -349,7 +357,9 @@ app.get('/api/bootstrap', (req, res) => {
     robloxPlaceId: process.env.ROBLOX_PLACE_ID || null,
     isAdmin: Boolean(req.session.userId && isAdmin(req.session.userId)),
     streamConfigured: mediaServerConfig().configured,
-    obsConfigured: mediaServerConfig().configured,
+    obsConfigured: true,
+    rtmpServerConfigured: mediaServerConfig().rtmpConfigured,
+    hlsPlaybackConfigured: mediaServerConfig().hlsConfigured,
     minLiveFollowers: MIN_LIVE_FOLLOWERS,
     maxLiveViewers: Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3)),
     maxUploadBytes: maxUploadBytes,
@@ -810,7 +820,7 @@ app.get('/api/live', (req, res) => {
   res.json({ items: rows.map(l => ({
     id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport,
     viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
-    hlsUrl: l.transport === 'rtmp' && mediaServerConfig().configured ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
+    hlsUrl: l.transport === 'rtmp' && mediaServerConfig().hlsConfigured ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
     creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: Boolean(l.creator_followed) }
   })) });
 });
@@ -834,9 +844,6 @@ app.post('/api/live', requireAuth, requireCsrf, async (req, res) => {
     return res.status(403).json({ error: `라이브 방송은 Roblox 팔로워 ${MIN_LIVE_FOLLOWERS}명 이상부터 가능합니다. 현재 ${followersCount.toLocaleString()}명입니다.`, followersCount, requiredFollowers: MIN_LIVE_FOLLOWERS });
   }
   const mediaConfig = mediaServerConfig();
-  if (transport === 'rtmp' && !mediaConfig.configured) {
-    return res.status(503).json({ error: 'OBS 방송 서버가 아직 연결되지 않았습니다. 운영용 MediaMTX 서버의 RTMP_SERVER_URL과 HLS_BASE_URL을 Render 환경 변수에 먼저 설정해야 합니다.' });
-  }
   const active = db.prepare("SELECT id FROM lives WHERE creator_id=? AND status IN ('starting','live')").get(req.session.userId);
   if (active) return res.status(409).json({ error: '이미 진행 중인 방송이 있습니다. 먼저 방송을 종료하세요.' });
   const id = makeId(10);
@@ -849,30 +856,40 @@ app.post('/api/live', requireAuth, requireCsrf, async (req, res) => {
   }
   res.status(201).json({
     ok: true, id, title, transport,
-    rtmpServer: mediaConfig.rtmpServer,
+    rtmpServer: obsServerAddress(mediaConfig),
     streamKey: `${streamPath}?user=lantern&pass=${publishKey}`,
-    playbackUrl: `${mediaConfig.playbackBase}/${streamPath}/index.m3u8`,
-    warning: '스트림 키는 비밀번호와 같습니다. 누구에게도 공개하지 마세요.'
+    playbackUrl: obsPlaybackAddress(streamPath, mediaConfig),
+    rtmpServerConfigured: mediaConfig.rtmpConfigured,
+    hlsPlaybackConfigured: mediaConfig.hlsConfigured,
+    warning: '스트림 키는 비밀번호와 같습니다. 누구에게도 공개하지 마세요.',
+    setupMessage: mediaConfig.rtmpConfigured && mediaConfig.hlsConfigured ? '' : '스트림 키는 발급되었습니다. 실제 송출 전 공개 RTMP 주소와 HTTPS HLS 주소를 Render 환경 변수에 설정하고 미디어 서버를 실행해야 합니다.'
   });
 });
 
-// Existing publish keys are stored as hashes and cannot be recovered. Let the
-// authenticated owner rotate the key and receive the replacement exactly once.
+// Rotate an owner's OBS key. A previous browser/WebRTC session can be converted
+// in place to RTMP so the creator does not have to delete the live room first.
 app.post('/api/live/:id/stream-key', requireAuth, requireCsrf, (req, res) => {
   const live = db.prepare('SELECT id, stream_path, transport, status FROM lives WHERE id=? AND creator_id=?').get(req.params.id, req.session.userId);
   if (!live) return res.status(404).json({ error: '본인 방송 세션을 찾지 못했습니다.' });
   if (live.status === 'ended') return res.status(409).json({ error: '종료된 방송입니다. 새 방송을 만들어 주세요.' });
   const mediaConfig = mediaServerConfig();
-  if (!mediaConfig.configured) return res.status(503).json({ error: 'OBS 송출 서버가 아직 연결되지 않았습니다. Render 환경 변수 RTMP_SERVER_URL과 HLS_BASE_URL에 공개 MediaMTX 서버 주소를 등록해야 합니다. 현재 세션 문제가 아니라 OBS 미디어 서버 설정 문제입니다.' });
-  if (live.transport !== 'rtmp') return res.status(409).json({ error: '현재 방송은 사이트 자체 방송(WebRTC) 세션입니다. OBS 스트림 키는 OBS 방식으로 만든 방송 세션에만 연결할 수 있습니다. 현재 방송을 종료한 뒤 새 방송에서 OBS 외부 방송을 선택해 주세요.' });
   const publishKey = crypto.randomBytes(24).toString('base64url');
-  db.prepare('UPDATE lives SET publish_key_hash=? WHERE id=? AND creator_id=?').run(sha256(publishKey), live.id, req.session.userId);
+  const switchedFromWebRtc = live.transport !== 'rtmp';
+  db.prepare(`UPDATE lives SET publish_key_hash=?, transport='rtmp', status='starting', last_heartbeat_at=NULL WHERE id=? AND creator_id=?`).run(sha256(publishKey), live.id, req.session.userId);
+  if (switchedFromWebRtc) {
+    db.prepare('DELETE FROM live_viewers WHERE live_id=?').run(live.id);
+    db.prepare('DELETE FROM live_signals WHERE live_id=?').run(live.id);
+  }
   res.json({
     ok: true,
-    rtmpServer: mediaConfig.rtmpServer,
+    rtmpServer: obsServerAddress(mediaConfig),
     streamKey: `${live.stream_path}?user=lantern&pass=${publishKey}`,
-    playbackUrl: `${mediaConfig.playbackBase}/${live.stream_path}/index.m3u8`,
-    warning: '기존 키는 더 이상 사용할 수 없습니다. OBS의 스트림 키를 새 값으로 바꾸고 송출을 다시 연결하세요.'
+    playbackUrl: obsPlaybackAddress(live.stream_path, mediaConfig),
+    rtmpServerConfigured: mediaConfig.rtmpConfigured,
+    hlsPlaybackConfigured: mediaConfig.hlsConfigured,
+    switchedFromWebRtc,
+    warning: '새 스트림 키를 발급했습니다. 이전 키는 즉시 무효화되었습니다. OBS에 새 서버 주소와 스트림 키를 입력하세요.',
+    setupMessage: mediaConfig.rtmpConfigured && mediaConfig.hlsConfigured ? '' : '키 발급은 완료되었습니다. 실제 접속을 위해 공개 MediaMTX 서버의 RTMP 주소와 HTTPS HLS 주소를 Render 환경 변수에 설정해야 합니다.'
   });
 });
 
@@ -1054,14 +1071,21 @@ app.post('/api/internal/mediamtx-auth', async (req, res) => {
   const payload = req.body || {};
   const action = String(payload.action || '');
   const streamPath = String(payload.path || '').replace(/^\/+|\/+$/g, '');
+  // MediaMTX RTMP clients send credentials as ?user=...&pass=...; depending
+  // on protocol/version the HTTP auth payload can expose them separately or
+  // retain the original query string. Accept both representations.
+  const authQuery = new URLSearchParams(String(payload.query || '').replace(/^\?/, ''));
+  const authUser = String(payload.user || authQuery.get('user') || '');
+  const authPassword = String(payload.password || authQuery.get('pass') || '');
   const liveId = streamPath.startsWith('live/') ? streamPath.slice(5) : '';
   if (!liveId) return res.sendStatus(401);
   const live = db.prepare('SELECT * FROM lives WHERE id=?').get(liveId);
-  if (!live) return res.sendStatus(401);
+  if (!live || live.stream_path !== streamPath) return res.sendStatus(401);
   if (action === 'publish') {
     const followersCount = await getFollowerCount(live.creator_id, { forceRefresh: true });
     const eligible = followersCount !== null && followersCount >= MIN_LIVE_FOLLOWERS;
-    const ok = eligible && payload.user === 'lantern' && typeof payload.password === 'string' && sha256(payload.password) === live.publish_key_hash && live.status !== 'ended';
+    const protocolAllowed = !payload.protocol || payload.protocol === 'rtmp';
+    const ok = eligible && protocolAllowed && live.transport === 'rtmp' && authUser === 'lantern' && Boolean(authPassword) && sha256(authPassword) === live.publish_key_hash && ['starting', 'live'].includes(live.status);
     if (!ok) return res.sendStatus(401);
     db.prepare("UPDATE lives SET status='live' WHERE id=? AND status='starting'").run(liveId);
     return res.sendStatus(200);
