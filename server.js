@@ -62,6 +62,7 @@ function resolveSessionSecret() {
   }
 }
 const requiredSecret = resolveSessionSecret();
+const liveChatClients = new Map();
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'lantern.sqlite'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
@@ -105,6 +106,20 @@ CREATE TABLE IF NOT EXISTS comments (
   creator_id TEXT NOT NULL REFERENCES users(user_id),
   body TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS comment_reactions (
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  reaction TEXT NOT NULL CHECK (reaction IN ('like','dislike')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(comment_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS creator_follows (
+  follower_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  creator_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(follower_id, creator_id),
+  CHECK (follower_id <> creator_id)
 );
 CREATE TABLE IF NOT EXISTS channel_announcements (
   id TEXT PRIMARY KEY,
@@ -160,6 +175,9 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE INDEX IF NOT EXISTS idx_videos_status_created ON videos(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_lives_status_created ON lives(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_comments_video_created ON comments(video_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_comment_reactions_comment ON comment_reactions(comment_id, reaction);
+CREATE INDEX IF NOT EXISTS idx_creator_follows_creator ON creator_follows(creator_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_creator_follows_follower ON creator_follows(follower_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_channel_announcements_creator_created ON channel_announcements(creator_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_live_messages_live_created ON live_messages(live_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_live_signals_target ON live_signals(live_id, to_user_id, id);
@@ -253,6 +271,16 @@ const supportLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHead
 app.use('/api', apiLimiter);
 
 function makeId(bytes = 16) { return crypto.randomBytes(bytes).toString('hex'); }
+function broadcastLiveChat(liveId, message) {
+  const clients = liveChatClients.get(String(liveId));
+  if (!clients) return;
+  const frame = `event: message\ndata: ${JSON.stringify(message)}\n\n`;
+  for (const client of clients) {
+    try { client.write(frame); }
+    catch { clients.delete(client); }
+  }
+  if (!clients.size) liveChatClients.delete(String(liveId));
+}
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function cleanText(value, max) { return String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max); }
 function safeUser(row) {
@@ -477,9 +505,14 @@ app.get('/api/creators', async (req, res) => {
   const q = cleanText(req.query.q, 80);
   const limit = Math.min(30, Math.max(1, Number(req.query.limit) || 20));
   const rows = q
-    ? db.prepare(`SELECT * FROM users WHERE username LIKE ? OR display_name LIKE ? ORDER BY updated_at DESC LIMIT ?`).all(`%${q}%`, `%${q}%`, limit)
-    : db.prepare('SELECT * FROM users ORDER BY updated_at DESC LIMIT ?').all(limit);
-  const items = await Promise.all(rows.map(async row => ({ ...safeUser(row), followersCount: await getFollowerCount(row.user_id) })));
+    ? db.prepare(`SELECT u.*, (SELECT COUNT(*) FROM creator_follows f WHERE f.creator_id=u.user_id) AS lantern_followers_count FROM users u WHERE u.username LIKE ? OR u.display_name LIKE ? ORDER BY u.updated_at DESC LIMIT ?`).all(`%${q}%`, `%${q}%`, limit)
+    : db.prepare(`SELECT u.*, (SELECT COUNT(*) FROM creator_follows f WHERE f.creator_id=u.user_id) AS lantern_followers_count FROM users u ORDER BY u.updated_at DESC LIMIT ?`).all(limit);
+  const items = await Promise.all(rows.map(async row => ({
+    ...safeUser(row),
+    followersCount: await getFollowerCount(row.user_id),
+    lanternFollowersCount: Number(row.lantern_followers_count || 0),
+    isFollowing: Boolean(req.session.userId && db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, row.user_id))
+  })));
   res.json({ items });
 });
 
@@ -487,10 +520,36 @@ app.get('/api/creators/:id', async (req, res) => {
   if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
   const user = db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ error: '아직 LANTERN LIVE에 가입하지 않은 크리에이터입니다.' });
-  const videos = db.prepare(`SELECT id, title, description, source, created_at, size_bytes FROM videos WHERE creator_id = ? AND status = 'approved' ORDER BY created_at DESC LIMIT 24`).all(user.user_id);
+  const videos = db.prepare(`SELECT v.id, v.title, v.description, v.source, v.created_at, v.size_bytes,
+      (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes,
+      (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments,
+      (SELECT 1 FROM likes l WHERE l.video_id=v.id AND l.user_id=?) AS viewer_liked
+    FROM videos v WHERE v.creator_id = ? AND v.status = 'approved' ORDER BY v.created_at DESC LIMIT 24`).all(req.session.userId || '', user.user_id);
   const lives = db.prepare(`SELECT id, title, description, created_at FROM lives WHERE creator_id = ? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 5`).all(user.user_id);
   const announcements = db.prepare(`SELECT id, title, body, created_at FROM channel_announcements WHERE creator_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.user_id);
-  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id) }, videos, lives, announcements });
+  const lanternFollowersCount = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(user.user_id).count);
+  const isFollowing = Boolean(req.session.userId && db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, user.user_id));
+  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id), lanternFollowersCount, isFollowing }, videos, lives, announcements });
+});
+
+app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
+  if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
+  const creator = db.prepare('SELECT user_id FROM users WHERE user_id=?').get(req.params.id);
+  if (!creator) return res.status(404).json({ error: 'LANTERN 크리에이터를 찾을 수 없습니다.' });
+  if (String(req.session.userId) === String(req.params.id)) return res.status(400).json({ error: '자기 채널은 팔로우할 수 없습니다.' });
+  const existing = db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, req.params.id);
+  if (existing) db.prepare('DELETE FROM creator_follows WHERE follower_id=? AND creator_id=?').run(req.session.userId, req.params.id);
+  else db.prepare('INSERT INTO creator_follows (follower_id, creator_id) VALUES (?, ?)').run(req.session.userId, req.params.id);
+  const count = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(req.params.id).count);
+  res.json({ following: !existing, followersCount: count });
+});
+
+app.get('/api/me/following', requireAuth, (req, res) => {
+  const rows = db.prepare(`SELECT u.user_id, u.username, u.display_name, u.profile_url, u.avatar_url, f.created_at,
+      (SELECT COUNT(*) FROM creator_follows cf WHERE cf.creator_id=u.user_id) AS lantern_followers_count
+    FROM creator_follows f JOIN users u ON u.user_id=f.creator_id
+    WHERE f.follower_id=? ORDER BY f.created_at DESC LIMIT 100`).all(req.session.userId);
+  res.json({ items: rows.map(row => ({ ...safeUser(row), followedAt: row.created_at, lanternFollowersCount: Number(row.lantern_followers_count || 0) })) });
 });
 
 app.post('/api/channel-announcements', requireAuth, requireCsrf, announcementLimiter, (req, res) => {
@@ -512,16 +571,19 @@ app.delete('/api/channel-announcements/:id', requireAuth, requireCsrf, (req, res
 
 app.get('/api/videos', (req, res) => {
   const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 24));
+  const viewerId = req.session.userId || '';
   const rows = db.prepare(`SELECT v.id, v.creator_id, v.title, v.description, v.mime_type, v.source, v.created_at,
       u.username, u.display_name, u.avatar_url,
       (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes_count,
-      (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments_count
+      (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments_count,
+      (SELECT 1 FROM likes l WHERE l.video_id=v.id AND l.user_id=?) AS viewer_liked,
+      (SELECT 1 FROM creator_follows f WHERE f.creator_id=v.creator_id AND f.follower_id=?) AS creator_followed
     FROM videos v JOIN users u ON u.user_id=v.creator_id
-    WHERE v.status='approved' ORDER BY v.created_at DESC LIMIT ?`).all(limit);
+    WHERE v.status='approved' ORDER BY v.created_at DESC LIMIT ?`).all(viewerId, viewerId, limit);
   res.json({ items: rows.map(v => ({
     id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source,
     createdAt: v.created_at, mediaUrl: `/media/${encodeURIComponent(v.id)}`,
-    likes: v.likes_count, comments: v.comments_count,
+    likes: v.likes_count, comments: v.comments_count, liked: Boolean(v.viewer_liked), isFollowingCreator: Boolean(v.creator_followed),
     creator: { userId: v.creator_id, username: v.username, displayName: v.display_name, avatarUrl: v.avatar_url }
   })) });
 });
@@ -681,9 +743,12 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
 app.get('/api/videos/:id/comments', (req, res) => {
   const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
   if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
-  const items = db.prepare(`SELECT c.id, c.body, c.created_at, u.user_id, u.username, u.display_name, u.avatar_url
-    FROM comments c JOIN users u ON u.user_id=c.creator_id WHERE c.video_id=? ORDER BY c.created_at ASC LIMIT 100`).all(req.params.id);
-  res.json({ items });
+  const items = db.prepare(`SELECT c.id, c.body, c.created_at, u.user_id, u.username, u.display_name, u.avatar_url,
+      (SELECT COUNT(*) FROM comment_reactions r WHERE r.comment_id=c.id AND r.reaction='like') AS likes_count,
+      (SELECT COUNT(*) FROM comment_reactions r WHERE r.comment_id=c.id AND r.reaction='dislike') AS dislikes_count,
+      (SELECT r.reaction FROM comment_reactions r WHERE r.comment_id=c.id AND r.user_id=? LIMIT 1) AS my_reaction
+    FROM comments c JOIN users u ON u.user_id=c.creator_id WHERE c.video_id=? ORDER BY c.created_at ASC LIMIT 100`).all(req.session.userId || '', req.params.id);
+  res.json({ items: items.map(c => ({ ...c, likes: Number(c.likes_count), dislikes: Number(c.dislikes_count), myReaction: c.my_reaction || null })) });
 });
 
 app.post('/api/videos/:id/comments', requireAuth, requireCsrf, (req, res) => {
@@ -694,6 +759,22 @@ app.post('/api/videos/:id/comments', requireAuth, requireCsrf, (req, res) => {
   const id = makeId(12);
   db.prepare('INSERT INTO comments (id, video_id, creator_id, body) VALUES (?, ?, ?, ?)').run(id, req.params.id, req.session.userId, body);
   res.status(201).json({ ok: true, id });
+});
+
+app.post('/api/comments/:id/reaction', requireAuth, requireCsrf, (req, res) => {
+  const reaction = ['like', 'dislike'].includes(req.body.reaction) ? req.body.reaction : null;
+  if (!reaction) return res.status(400).json({ error: '좋아요 또는 싫어요를 선택하세요.' });
+  const comment = db.prepare(`SELECT c.id FROM comments c JOIN videos v ON v.id=c.video_id WHERE c.id=? AND v.status='approved'`).get(req.params.id);
+  if (!comment) return res.status(404).json({ error: '댓글을 찾을 수 없습니다.' });
+  const existing = db.prepare('SELECT reaction FROM comment_reactions WHERE comment_id=? AND user_id=?').get(req.params.id, req.session.userId);
+  if (existing?.reaction === reaction) db.prepare('DELETE FROM comment_reactions WHERE comment_id=? AND user_id=?').run(req.params.id, req.session.userId);
+  else db.prepare(`INSERT INTO comment_reactions (comment_id, user_id, reaction) VALUES (?, ?, ?)
+    ON CONFLICT(comment_id, user_id) DO UPDATE SET reaction=excluded.reaction, created_at=datetime('now')`).run(req.params.id, req.session.userId, reaction);
+  const counts = db.prepare(`SELECT
+      (SELECT COUNT(*) FROM comment_reactions WHERE comment_id=? AND reaction='like') AS likes,
+      (SELECT COUNT(*) FROM comment_reactions WHERE comment_id=? AND reaction='dislike') AS dislikes`).get(req.params.id, req.params.id);
+  const current = db.prepare('SELECT reaction FROM comment_reactions WHERE comment_id=? AND user_id=?').get(req.params.id, req.session.userId);
+  res.json({ myReaction: current?.reaction || null, likes: Number(counts.likes), dislikes: Number(counts.dislikes) });
 });
 
 app.post('/api/videos/:id/like', requireAuth, requireCsrf, (req, res) => {
@@ -713,14 +794,15 @@ app.get('/api/live', (req, res) => {
   db.prepare("DELETE FROM live_signals WHERE created_at < datetime('now','-10 minutes')").run();
   const rows = db.prepare(`SELECT l.id, l.creator_id, l.title, l.description, l.status, l.created_at, l.transport, l.stream_path,
       u.username, u.display_name, u.avatar_url,
-      (SELECT COUNT(*) FROM live_viewers v WHERE v.live_id=l.id AND v.last_seen_at >= datetime('now','-45 seconds')) AS viewer_count
+      (SELECT COUNT(*) FROM live_viewers v WHERE v.live_id=l.id AND v.last_seen_at >= datetime('now','-45 seconds')) AS viewer_count,
+      (SELECT 1 FROM creator_follows f WHERE f.creator_id=l.creator_id AND f.follower_id=?) AS creator_followed
     FROM lives l JOIN users u ON u.user_id=l.creator_id
-    WHERE l.status IN ('starting','live') ORDER BY l.created_at DESC LIMIT 40`).all();
+    WHERE l.status IN ('starting','live') ORDER BY l.created_at DESC LIMIT 40`).all(req.session.userId || '');
   res.json({ items: rows.map(l => ({
     id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport,
     viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
     hlsUrl: l.transport === 'rtmp' && mediaServerConfig().configured ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
-    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url }
+    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: Boolean(l.creator_followed) }
   })) });
 });
 
@@ -880,6 +962,25 @@ app.post('/api/live/:id/signals', requireAuth, requireCsrf, (req, res) => {
 });
 
 
+app.get('/api/live/:id/events', (req, res) => {
+  const live = db.prepare("SELECT id FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live) return res.status(404).end();
+  res.status(200);
+  res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders?.();
+  res.write('retry: 2000\n: connected\n\n');
+  const key = String(req.params.id);
+  if (!liveChatClients.has(key)) liveChatClients.set(key, new Set());
+  const clients = liveChatClients.get(key);
+  clients.add(res);
+  const keepAlive = setInterval(() => { try { res.write(`: ping ${Date.now()}\n\n`); } catch { clearInterval(keepAlive); clients.delete(res); } }, 15_000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    clients.delete(res);
+    if (!clients.size) liveChatClients.delete(key);
+  });
+});
+
 app.get('/api/live/:id/messages', (req, res) => {
   const live = db.prepare("SELECT id FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
   if (!live) return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
@@ -897,7 +998,11 @@ app.post('/api/live/:id/messages', requireAuth, requireCsrf, chatLimiter, (req, 
   if (!body) return res.status(400).json({ error: '채팅 내용을 입력하세요.' });
   const id = makeId(12);
   db.prepare('INSERT INTO live_messages (id, live_id, creator_id, body) VALUES (?, ?, ?, ?)').run(id, req.params.id, req.session.userId, body);
-  res.status(201).json({ ok: true, id });
+  const row = db.prepare(`SELECT m.id, m.body, m.created_at, u.user_id, u.username, u.display_name, u.avatar_url
+    FROM live_messages m JOIN users u ON u.user_id=m.creator_id WHERE m.id=?`).get(id);
+  const message = { id: row.id, body: row.body, created_at: row.created_at, user_id: row.user_id, username: row.username, display_name: row.display_name, avatar_url: row.avatar_url };
+  broadcastLiveChat(req.params.id, message);
+  res.status(201).json({ ok: true, id, message });
 });
 
 app.post('/api/live/:id/end', requireAuth, requireCsrf, (req, res) => {

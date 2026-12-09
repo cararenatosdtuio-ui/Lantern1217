@@ -1,7 +1,7 @@
 'use strict';
 
 const state = { user: null, csrf: '', robloxConfigured: false, obsConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
-let liveChatTimer = null;
+let liveChatSource = null;
 let currentLiveHls = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -38,7 +38,7 @@ function setPage(page) {
 function stopModalResources() {
   if (window.__lanternUploadCleanup) { window.__lanternUploadCleanup(); window.__lanternUploadCleanup = null; }
   if (window.__lanternLiveCleanup) { const cleanup = window.__lanternLiveCleanup; window.__lanternLiveCleanup = null; cleanup(); }
-  if (liveChatTimer) { clearInterval(liveChatTimer); liveChatTimer = null; }
+  if (liveChatSource) { liveChatSource.close(); liveChatSource = null; }
   if (currentLiveHls) { currentLiveHls.destroy(); currentLiveHls = null; }
 }
 function showModal(html) {
@@ -124,16 +124,43 @@ async function loadVideos(target = 'homeMomentGrid') {
     $('#statVideos').textContent = String(state.videos.length).padStart(2, '0');
   } catch (err) { toast(err.message, 'error'); }
 }
+async function toggleCreatorFollow(creatorId) {
+  if (!requireLogin('크리에이터를 팔로우하려면 Roblox 로그인하세요.')) return null;
+  return api(`/api/creators/${encodeURIComponent(creatorId)}/follow`, { method: 'POST', body: '{}' });
+}
+function bindCreatorFollowButtons(root = document) {
+  $$('[data-follow-creator]', root).forEach(button => {
+    if (button.dataset.bound === '1') return;
+    button.dataset.bound = '1';
+    button.addEventListener('click', async event => {
+      event.preventDefault(); event.stopPropagation();
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const result = await toggleCreatorFollow(button.dataset.followCreator);
+        if (!result) return;
+        button.dataset.following = result.following ? '1' : '0';
+        button.textContent = result.following ? '팔로잉' : '팔로우';
+        const count = button.closest('.creator-card')?.querySelector('[data-lantern-followers]');
+        if (count) count.textContent = Number(result.followersCount).toLocaleString();
+      } catch (err) { toast(err.message, 'error'); }
+      finally { button.disabled = false; }
+    });
+  });
+}
+
 async function loadCreators(query = '') {
   try {
     const data = await api(`/api/creators${query ? `?q=${encodeURIComponent(query)}` : ''}`);
     state.creators = data.items || [];
     $('#creatorGrid').innerHTML = state.creators.length ? state.creators.map(c => `<article class="creator-card">
       <div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div>
-      <div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div>
+      <div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong data-lantern-followers>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span></div>
       <button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>
-      <a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a>
+      ${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}" data-following="${c.isFollowing ? '1' : '0'}">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}
+      <a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>
     </article>`).join('') : '<div class="empty-state">등록된 크리에이터가 없습니다. Roblox 계정으로 로그인하면 채널이 생성됩니다.</div>';
+    bindCreatorFollowButtons($('#creatorGrid'));
   } catch (err) { toast(err.message, 'error'); }
 }
 async function openProfile(id) {
@@ -145,13 +172,18 @@ async function openProfile(id) {
     setPage('profile');
     $('#profileContent').innerHTML = `<div class="profile-cover"></div>
       <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
-        <div class="profile-actions"><a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a>${state.placeId ? `<a class="btn btn-primary" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
-      <div class="profile-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
+        <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${state.placeId ? `<a class="btn btn-outline" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
+      <div class="profile-stats"><span><strong>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
       <section class="channel-announcements"><div class="section-heading"><div><div class="eyebrow">CREATOR UPDATES</div><h2>채널 공지</h2></div>${isOwnChannel ? '<button class="btn btn-outline" id="writeChannelAnnouncement">＋ 공지 작성</button>' : ''}</div>
         <div class="channel-announcement-list">${announcements.length ? announcements.map(a => `<article class="channel-announcement-card"><div class="channel-announcement-head"><h3>${esc(a.title)}</h3><time class="channel-announcement-meta">${esc(a.created_at)}</time></div><p class="channel-announcement-body">${esc(a.body)}</p>${isOwnChannel ? `<div class="channel-announcement-actions"><button type="button" data-delete-announcement="${esc(a.id)}">공지 삭제</button></div>` : ''}</article>`).join('') : '<div class="empty-state">아직 등록된 채널 공지가 없습니다.</div>'}</div></section>
       <div class="section-heading"><div><div class="eyebrow">CHANNEL CONTENT</div><h2>Moments</h2></div></div>
-      <div class="moment-grid">${data.videos.length ? data.videos.map(v => momentCard({ ...v, mediaUrl: `/media/${encodeURIComponent(v.id)}`, creator: c, likes: 0 })).join('') : '<div class="empty-state">아직 공개된 영상이 없습니다.</div>'}</div>
-      <p class="moderation-note">Roblox 팔로우는 위 버튼을 눌러 Roblox 공식 프로필에서 직접 완료해야 합니다.</p>`;
+      <div class="moment-grid">${data.videos.length ? data.videos.map(v => momentCard({ ...v, mediaUrl: `/media/${encodeURIComponent(v.id)}`, creator: c, likes: Number(v.likes || 0), liked: Boolean(v.viewer_liked), isFollowingCreator: Boolean(c.isFollowing) })).join('') : '<div class="empty-state">아직 공개된 영상이 없습니다.</div>'}</div>
+      <p class="moderation-note">LANTERN 팔로우는 이 사이트 안에서 적용됩니다. Roblox 팔로우는 Roblox 프로필에서 별도로 진행할 수 있어요.</p>`;
+    $('#followProfileCreator')?.addEventListener('click', async event => {
+      const button = event.currentTarget; button.disabled = true;
+      try { await toggleCreatorFollow(c.userId); await openProfile(c.userId); }
+      catch (err) { toast(err.message, 'error'); button.disabled = false; }
+    });
     $('#writeChannelAnnouncement')?.addEventListener('click', showAnnouncementComposer);
     $$('[data-delete-announcement]').forEach(button => button.addEventListener('click', async () => {
       if (!confirm('이 채널 공지를 삭제할까요?')) return;
@@ -203,7 +235,7 @@ function openLive(item) {
   showModal(`<div class="eyebrow">LIVE BROADCAST</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
     <video id="livePlayer" class="video-player" controls autoplay playsinline></video>
     ${isSiteLive ? '<div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>' : (item.hlsUrl ? '' : '<div id="hlsViewerStatus" class="live-status">이 OBS 방송의 미디어 서버가 연결되지 않아 재생할 수 없습니다.</div>')}
-    <div class="modal-actions"><a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
+    <div class="modal-actions">${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-primary" id="followLiveCreator">${item.creator.isFollowing ? '팔로잉' : '채널 팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
     <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
     <p class="moderation-note">${isSiteLive ? '영상과 음성은 WebRTC로 방송자 기기에서 시청자 기기로 직접 전송됩니다. 네트워크에 따라 연결이 제한될 수 있습니다.' : '방송이 아직 연결되지 않았거나 HLS 플레이어에 표시되기까지 수 초가 걸릴 수 있습니다.'}</p>`);
   const video = $('#livePlayer');
@@ -217,9 +249,18 @@ function openLive(item) {
     currentLiveHls.loadSource(item.hlsUrl); currentLiveHls.attachMedia(video);
   } else if (item.hlsUrl && video.canPlayType('application/vnd.apple.mpegurl')) video.src = item.hlsUrl;
   $('#reportLive').addEventListener('click', () => reportTarget('live', item.id));
+  $('#followLiveCreator')?.addEventListener('click', async event => {
+    const button = event.currentTarget; button.disabled = true;
+    try { const result = await toggleCreatorFollow(item.creator.userId); if (result) { button.textContent = result.following ? '팔로잉' : '채널 팔로우'; item.creator.isFollowing = result.following; } }
+    catch (err) { toast(err.message, 'error'); }
+    finally { button.disabled = false; }
+  });
   loadLiveMessages(item.id);
-  liveChatTimer = setInterval(() => { if (!$('#modalBackdrop').classList.contains('hidden') && $('#liveChatMessages')) loadLiveMessages(item.id); }, 3000);
-  $('#liveChatForm').addEventListener('submit', async event => { event.preventDefault(); if (!requireLogin('실시간 채팅을 사용하려면 로그인하세요.')) return; const body = new FormData(event.currentTarget).get('body'); try { await api(`/api/live/${encodeURIComponent(item.id)}/messages`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); loadLiveMessages(item.id); } catch (err) { toast(err.message, 'error'); } });
+  liveChatSource = new EventSource(`/api/live/${encodeURIComponent(item.id)}/events`);
+  liveChatSource.addEventListener('message', event => {
+    try { appendLiveChatMessage(JSON.parse(event.data)); } catch { /* Ignore malformed events and keep the chat connected. */ }
+  });
+  $('#liveChatForm').addEventListener('submit', async event => { event.preventDefault(); if (!requireLogin('실시간 채팅을 사용하려면 로그인하세요.')) return; const body = new FormData(event.currentTarget).get('body'); try { await api(`/api/live/${encodeURIComponent(item.id)}/messages`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); } catch (err) { toast(err.message, 'error'); } });
 }
 
 async function openSiteLiveViewer(item) {
@@ -475,21 +516,44 @@ function openSiteBroadcastStudio(live) {
   });
 }
 
+function appendLiveChatMessage(message) {
+  const box = $('#liveChatMessages');
+  if (!box || !message?.id || box.querySelector(`[data-message-id="${String(message.id)}"]`)) return;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+  box.querySelector('.moderation-note')?.remove();
+  const row = document.createElement('div');
+  row.className = 'chat-message'; row.dataset.messageId = String(message.id);
+  row.innerHTML = `<strong>${esc(message.display_name || message.displayName || message.username || 'Roblox 사용자')}</strong><span>${esc(message.body)}</span>`;
+  box.append(row);
+  while (box.children.length > 100) box.firstElementChild.remove();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
 async function loadLiveMessages(liveId) {
-  try { const data = await api(`/api/live/${encodeURIComponent(liveId)}/messages`); const box = $('#liveChatMessages'); if (!box) return; const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24; box.innerHTML = data.items.length ? data.items.map(m => `<div class="chat-message"><strong>${esc(m.display_name)}</strong><span>${esc(m.body)}</span></div>`).join('') : '<p class="moderation-note">첫 메시지를 남겨보세요.</p>'; if (atBottom) box.scrollTop = box.scrollHeight; } catch (err) { const box = $('#liveChatMessages'); if (box) box.textContent = err.message; }
+  try {
+    const data = await api(`/api/live/${encodeURIComponent(liveId)}/messages`);
+    const box = $('#liveChatMessages'); if (!box) return;
+    box.innerHTML = data.items.length ? data.items.map(m => `<div class="chat-message" data-message-id="${esc(m.id)}"><strong>${esc(m.display_name)}</strong><span>${esc(m.body)}</span></div>`).join('') : '<p class="moderation-note">첫 메시지를 남겨보세요.</p>';
+    box.scrollTop = box.scrollHeight;
+  } catch (err) { const box = $('#liveChatMessages'); if (box) box.textContent = err.message; }
 }
 async function openVideo(item) {
   showModal(`<div class="eyebrow">MOMENTS</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)}</p>
     <video class="video-player" controls playsinline src="${esc(item.mediaUrl)}"></video>
     <p class="modal-sub">${esc(item.description || '')}</p>
-    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">♡ 좋아요 · ${Number(item.likes || 0)}</button><button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
+    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">${item.liked ? '♥' : '♡'} 좋아요 · ${Number(item.likes || 0)}</button>${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-outline" id="followVideoCreator">${item.isFollowingCreator ? '팔로잉' : '채널 팔로우'}</button>` : ''}<button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
     <div style="margin-top:20px"><label class="form-label">댓글</label><div id="commentList" class="comment-list">불러오는 중...</div>
     <form id="commentForm"><input class="field" name="body" maxlength="500" placeholder="응원 댓글 남기기..." required><div style="margin-top:8px;text-align:right"><button class="btn btn-outline" type="submit">댓글 등록</button></div></form></div>`);
   $('.modal')?.classList.add('video-watch-modal');
   $('#likeVideo').addEventListener('click', async () => {
     if (!requireLogin('좋아요를 누르려면 Roblox 로그인하세요.')) return;
-    try { const result = await api(`/api/videos/${encodeURIComponent(item.id)}/like`, { method: 'POST', body: '{}' }); $('#likeVideo').textContent = `${result.liked ? '♥' : '♡'} 좋아요 · ${result.likes}`; }
+    try { const result = await api(`/api/videos/${encodeURIComponent(item.id)}/like`, { method: 'POST', body: '{}' }); $('#likeVideo').textContent = `${result.liked ? '♥' : '♡'} 좋아요 · ${result.likes}`; item.liked = result.liked; item.likes = result.likes; }
     catch (err) { toast(err.message, 'error'); }
+  });
+  $('#followVideoCreator')?.addEventListener('click', async event => {
+    const button = event.currentTarget; button.disabled = true;
+    try { const result = await toggleCreatorFollow(item.creator.userId); if (result) { button.textContent = result.following ? '팔로잉' : '채널 팔로우'; item.isFollowingCreator = result.following; } }
+    catch (err) { toast(err.message, 'error'); }
+    finally { button.disabled = false; }
   });
   $('#openCreator').addEventListener('click', () => { closeModal(); openProfile(item.creator.userId); });
   $('#reportVideo').addEventListener('click', () => reportTarget('video', item.id));
@@ -504,8 +568,15 @@ async function openVideo(item) {
 async function loadComments(id) {
   try {
     const data = await api(`/api/videos/${encodeURIComponent(id)}/comments`);
-    $('#commentList').innerHTML = data.items.length ? data.items.map(c => `<div style="padding:9px 0;border-bottom:1px solid var(--line);font-size:11px"><strong>${esc(c.display_name)}</strong><p style="color:#9da1b2;margin:5px 0 0">${esc(c.body)}</p></div>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
-  } catch (err) { $('#commentList').textContent = err.message; }
+    const list = $('#commentList'); if (!list) return;
+    list.innerHTML = data.items.length ? data.items.map(c => `<article class="moment-comment" data-comment-id="${esc(c.id)}"><div class="moment-comment-author">${avatar(c.avatar_url, 'comment-avatar')}<strong>${esc(c.display_name || c.username)}</strong><span>@${esc(c.username)}</span></div><p>${esc(c.body)}</p><div class="comment-reactions"><button type="button" class="reaction-button ${c.myReaction === 'like' ? 'active' : ''}" data-comment-reaction="like" data-comment-id="${esc(c.id)}">👍 ${Number(c.likes || 0)}</button><button type="button" class="reaction-button ${c.myReaction === 'dislike' ? 'active' : ''}" data-comment-reaction="dislike" data-comment-id="${esc(c.id)}">👎 ${Number(c.dislikes || 0)}</button></div></article>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
+    $$('[data-comment-reaction]', list).forEach(button => button.addEventListener('click', async () => {
+      if (!requireLogin('댓글에 반응하려면 Roblox 로그인하세요.')) return;
+      button.disabled = true;
+      try { await api(`/api/comments/${encodeURIComponent(button.dataset.commentId)}/reaction`, { method: 'POST', body: JSON.stringify({ reaction: button.dataset.commentReaction }) }); await loadComments(id); }
+      catch (err) { toast(err.message, 'error'); button.disabled = false; }
+    }));
+  } catch (err) { const list = $('#commentList'); if (list) list.textContent = err.message; }
 }
 function reportTarget(type, id) {
   if (!requireLogin('신고 기능을 사용하려면 Roblox 로그인하세요.')) return;
@@ -936,10 +1007,19 @@ async function openAdminPanel() {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-function showFollowingInfo() {
-  showModal(`<div class="eyebrow">ROBLOX FOLLOWING</div><h2>실제 Roblox 팔로우</h2><p class="modal-sub">LANTERN LIVE는 Roblox 계정의 실제 팔로우를 대신 조작하지 않습니다. 크리에이터 카드의 <strong>Roblox에서 팔로우</strong> 버튼을 눌러 Roblox 공식 프로필에서 직접 팔로우하세요.</p><p class="modal-sub">현재 Roblox의 공개 API 문서상 계정 팔로우 생성은 일반 OAuth 앱에 공개된 기능이 아니므로, 이 웹사이트에서 자동 팔로우를 만들거나 팔로우 목록을 완벽히 동기화한다고 표시하지 않습니다.</p><div class="modal-actions"><button class="btn btn-primary" id="goCreators">크리에이터 찾기</button><button class="btn btn-outline" id="closeFollowing">닫기</button></div>`);
-  $('#goCreators').addEventListener('click', () => { closeModal(); setPage('creators'); });
-  $('#closeFollowing').addEventListener('click', closeModal);
+async function showFollowingInfo() {
+  if (!requireLogin('팔로잉 목록을 보려면 Roblox 로그인하세요.')) return;
+  try {
+    const data = await api('/api/me/following');
+    showModal(`<div class="eyebrow">LANTERN FOLLOWING</div><h2>내가 팔로우한 크리에이터</h2><p class="modal-sub">여기서 팔로우한 크리에이터의 Moments와 라이브를 찾아볼 수 있어요. Roblox 공식 팔로우와는 별도로 관리됩니다.</p><div class="following-list">${data.items.length ? data.items.map(c => `<article class="following-item">${avatar(c.avatarUrl)}<div><strong>${esc(c.displayName)}</strong><small>@${esc(c.username)}</small></div><button class="btn btn-outline" data-unfollow="${esc(c.userId)}">팔로우 취소</button></article>`).join('') : '<p class="moderation-note">아직 팔로우한 크리에이터가 없습니다.</p>'}</div><div class="modal-actions"><button class="btn btn-primary" id="goCreators">크리에이터 찾기</button><button class="btn btn-outline" id="closeFollowing">닫기</button></div>`);
+    $$('[data-unfollow]').forEach(button => button.addEventListener('click', async () => {
+      button.disabled = true;
+      try { await api(`/api/creators/${encodeURIComponent(button.dataset.unfollow)}/follow`, { method: 'POST', body: '{}' }); await showFollowingInfo(); }
+      catch (err) { toast(err.message, 'error'); button.disabled = false; }
+    }));
+    $('#goCreators').addEventListener('click', () => { closeModal(); setPage('creators'); });
+    $('#closeFollowing').addEventListener('click', closeModal);
+  } catch (err) { toast(err.message, 'error'); }
 }
 function openChannel() { if (!requireLogin('내 채널을 보려면 로그인하세요.')) return; openProfile(state.user.userId); }
 async function doSearch() {
@@ -957,7 +1037,8 @@ async function doSearch() {
   try {
     const data = await api(`/api/creators?q=${encodeURIComponent(q)}`);
     const creators = data.items || [];
-    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button><a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
+    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong data-lantern-followers>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
+    bindCreatorFollowButtons($('#searchCreatorGrid'));
   } catch (err) { $('#searchCreatorGrid').innerHTML = `<div class="empty-state">크리에이터 검색에 실패했어요: ${esc(err.message)}</div>`; }
 }
 

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.7.0**입니다. (기존 v0.6.9 기능을 통합하고 Windows PC 미디어 서버 실행 절차를 정리한 최종 후보 빌드)
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.8.0**입니다. (댓글 반응, LANTERN 팔로우, SSE 실시간 라이브 채팅 추가)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
@@ -19,7 +19,9 @@ Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실�
 - MP4·M4V·WebM·MOV 영상 업로드는 최대 30분까지 허용하며 브라우저와 서버에서 모두 길이를 검사
 - 플랫폼 내 브라우저 영상 편집기: 구간 자르기, 16:9·9:16·1:1·원본 비율, 배속, 음소거, 텍스트 오버레이, WebM 내보내기
 - OBS 녹화 포맷: MP4·M4V·MOV·WebM 직접 업로드, MKV·FLV·TS·AVI는 FFmpeg로 MP4 변환 (Docker 이미지에 FFmpeg 포함)
-- Moments 좋아요 및 댓글
+- Moments 영상 좋아요 및 댓글 작성자 Roblox 표시 이름/@사용자 이름
+- 댓글 좋아요/싫어요, LANTERN 내부 크리에이터 팔로우/팔로잉 목록
+- SSE(Server-Sent Events) 서버 푸시 기반 실시간 라이브 채팅
 - OBS에서 RTMP 송출 → MediaMTX → 웹사이트 HLS 시청
 - 신고 접수 및 관리자 영상 승인 API
 - Roblox 게임 안에서 공식 Robux Transfer UI를 여는 Lua 스크립트
@@ -118,11 +120,9 @@ Docker가 없으면 Node.js 22.5 이상을 설치한 뒤 `START_WINDOWS.bat`을 
 
 공개 배포 시 Redirect URI는 HTTPS를 사용하는 실제 도메인으로 변경하고 Roblox OAuth 앱에도 동일하게 등록해야 합니다.
 
-## 3. 실제 팔로우 연동의 한계
+## 3. LANTERN 팔로우와 Roblox 팔로우 구분
 
-LANTERN은 Roblox User ID를 기준으로 계정을 연결하고, 공개 팔로워 수를 조회할 수 있을 때 보여줍니다. 크리에이터 카드의 `Roblox에서 팔로우` 링크는 Roblox 공식 프로필을 엽니다.
-
-Roblox 공식 문서에서 사용자 팔로워/팔로잉 목록 및 일부 팔로우 동작은 쿠키 인증으로 표시되어 있습니다. 일반 웹 OAuth 로그인만으로 다른 계정을 대신 팔로우시키는 공식 권한이 확인되지 않으므로, 이 앱은 자동 팔로우를 구현하거나 주장하지 않습니다. 사용자가 Roblox에서 직접 팔로우해야 실제 팔로우가 됩니다.
+LANTERN의 `팔로우` 버튼은 이 웹사이트 안에서 크리에이터를 구독하는 내부 기능입니다. 팔로우/팔로잉 목록과 LANTERN 팔로워 수를 별도로 관리합니다. Roblox 공식 팔로우를 대신 실행하지 않으며, Roblox 프로필 링크를 통해 사용자가 Roblox에서 직접 팔로우할 수 있습니다.
 
 ## 4. 웹사이트에서 바로 라이브 방송
 
@@ -235,7 +235,7 @@ Robux 전송은 웹사이트가 직접 실행하지 않습니다. 웹사이트�
 - 고급 다중 트랙 타임라인, 전환 효과, 색보정, 음악 라이선스 처리, 자동 자막/추천 AI
 - 웹캠 기반 VTuber 얼굴/전신 추적
 - 글로벌 CDN, 대규모 다중 지역 스트리밍, 자동 확장
-- WebSocket 기반 저지연 채팅(현재 채팅은 3초 주기 폴링 방식)
+- WebSocket 기반 초저지연 채팅(현재 채팅은 SSE 서버 푸시 방식)
 - 실시간 알림/개인화 추천 알고리즘
 - 광고, 유료 구독, 결제 대행
 

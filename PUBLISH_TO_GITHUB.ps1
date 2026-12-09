@@ -14,7 +14,7 @@ function Invoke-Git {
 
 try {
     Write-Host '================================================' -ForegroundColor Cyan
-    Write-Host '  LANTERN : Roblox Live - GitHub Publisher' -ForegroundColor Cyan
+    Write-Host '  LANTERN : Roblox Live - v0.8.0 GitHub Publisher' -ForegroundColor Cyan
     Write-Host '================================================' -ForegroundColor Cyan
     Write-Host ''
     Write-Host 'Target: https://github.com/cararenatosdtuio-ui/Lantern1217'
@@ -59,7 +59,7 @@ try {
         if ($diffExit -eq 1) {
             Invoke-Git -GitArgs @('config', 'user.name', 'LANTERN Project Publisher')
             Invoke-Git -GitArgs @('config', 'user.email', 'lantern-project-publisher@users.noreply.github.com')
-            Invoke-Git -GitArgs @('commit', '-m', 'Add LANTERN creator menu and channel announcements')
+            Invoke-Git -GitArgs @('commit', '-m', 'Add LANTERN social reactions, follows, and live chat')
         } elseif ($diffExit -eq 0) {
             Write-Host 'No file changes detected; the remote branch already matches this package.'
         } else {
