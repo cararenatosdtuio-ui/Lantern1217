@@ -1006,11 +1006,16 @@ app.post('/api/live/:id/messages', requireAuth, requireCsrf, chatLimiter, (req, 
 });
 
 app.post('/api/live/:id/end', requireAuth, requireCsrf, (req, res) => {
-  const result = db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE id=? AND creator_id=? AND status IN ('starting','live')").run(req.params.id, req.session.userId);
-  if (!result.changes) return res.status(404).json({ error: '진행 중인 본인 방송을 찾지 못했습니다.' });
+  // Make end requests idempotent: OBS may already have stopped, or another
+  // cleanup request may have ended the row before the creator clicks the button.
+  const live = db.prepare('SELECT id, status FROM lives WHERE id=? AND creator_id=?').get(req.params.id, req.session.userId);
+  if (!live) return res.status(404).json({ error: '본인 방송 세션을 찾지 못했습니다.' });
+  if (live.status !== 'ended') {
+    db.prepare("UPDATE lives SET status='ended', ended_at=COALESCE(ended_at, datetime('now')) WHERE id=? AND creator_id=?").run(req.params.id, req.session.userId);
+  }
   db.prepare('DELETE FROM live_viewers WHERE live_id=?').run(req.params.id);
   db.prepare('DELETE FROM live_signals WHERE live_id=?').run(req.params.id);
-  res.json({ ok: true });
+  res.json({ ok: true, status: 'ended', alreadyEnded: live.status === 'ended' });
 });
 
 // MediaMTX calls this endpoint for each publish/read authorization request.

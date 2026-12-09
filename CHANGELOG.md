@@ -88,3 +88,9 @@
 - Channel announcements can be created, displayed publicly on the creator's channel, and deleted by their author.
 - Announcement writes require Roblox authentication, CSRF protection, and rate limiting.
 - Live setup reuses the existing Roblox 100-follower eligibility verification and server-side checks.
+
+
+## 0.8.1 — OBS 세션 종료 안정화 및 팔로워 기준 명확화
+- OBS 방송 종료 API를 멱등 처리해 이미 종료된 세션을 다시 종료해도 성공 응답을 반환합니다.
+- 본인 소유 세션 여부를 확인하고 시청자/시그널 잔여 데이터를 정리합니다.
+- 라이브 자격 기준이 LANTERN 내부 팔로워가 아닌 Roblox 공식 팔로워 수(100명)임을 OBS 세션 화면에 명확히 표시합니다.

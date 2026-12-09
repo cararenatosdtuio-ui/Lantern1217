@@ -2,7 +2,7 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.8.0**입니다. (댓글 반응, LANTERN 팔로우, SSE 실시간 라이브 채팅 추가)
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.8.1**입니다. (OBS 세션 종료 안정화, Roblox 팔로워 기준 명확화)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)

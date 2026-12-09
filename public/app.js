@@ -598,7 +598,7 @@ async function showStudio() {
         showModal(`<div class="eyebrow">YOUR SITE LIVE</div><h2>진행 중인 사이트 방송</h2><p class="modal-sub">${esc(active.live.title)} · 브라우저 WebRTC 방송</p><p class="modal-sub">같은 계정으로 방송을 다시 연결하거나 현재 방송을 종료할 수 있어요.</p><div class="modal-actions"><button class="btn btn-primary" id="resumeSiteLive">방송 다시 연결</button><button class="btn btn-outline" id="endMyLive">방송 종료</button></div>`);
         $('#resumeSiteLive').addEventListener('click', () => openSiteBroadcastStudio({ ...active.live, maxViewers: state.maxLiveViewers }));
       } else {
-        showModal(`<div class="eyebrow">YOUR LIVE SESSION</div><h2>진행 중인 OBS 방송</h2><p class="modal-sub">${esc(active.live.title)} · 상태: ${esc(active.live.status)}</p><p class="modal-sub">OBS에서 방송을 중지한 뒤 아래 버튼으로 세션을 종료해 주세요.</p><div class="modal-actions"><button class="btn btn-primary" id="endMyLive">방송 종료</button><button class="btn btn-outline" id="closeMyLive">닫기</button></div>`);
+        showModal(`<div class="eyebrow">YOUR LIVE SESSION</div><h2>진행 중인 OBS 방송</h2><p class="modal-sub">${esc(active.live.title)} · 상태: ${esc(active.live.status)}</p><p class="modal-sub">방송을 중지한 뒤 ‘방송 종료’를 눌러 세션을 정리하세요. Roblox 팔로워 100명 기준은 LANTERN 팔로워가 아니라 Roblox 계정의 실제 팔로워 수로 확인합니다.</p><div class="modal-actions"><button class="btn btn-primary" id="endMyLive">방송 종료</button><button class="btn btn-outline" id="closeMyLive">닫기</button></div>`);
         $('#closeMyLive').addEventListener('click', closeModal);
       }
       $('#endMyLive').addEventListener('click', async () => {
