@@ -2,7 +2,7 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 패키지 버전은 **v0.6.9**입니다.
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v0.7.0**입니다. (기존 v0.6.9 기능을 통합하고 Windows PC 미디어 서버 실행 절차를 정리한 최종 후보 빌드)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
@@ -140,6 +140,26 @@ Roblox 공식 문서에서 사용자 팔로워/팔로잉 목록 및 일부 팔�
 무료 공개 배포는 [Render 무료 배포 가이드](docs/RENDER_FREE_DEPLOY_KO.md)를 참고하세요. 이 프로젝트는 Render 무료 Web Service용 Blueprint를 포함합니다. 무료 인스턴스는 절전될 수 있고 로컬 SQLite/업로드 파일이 재시작·재배포 때 사라질 수 있어 테스트용입니다.
 
 ## 5. OBS 라이브 방송
+
+### Windows 11 PC를 미디어 서버로 사용하는 방법 (개인 방송용)
+
+현재 Render 웹사이트는 RTMP TCP 1935를 직접 받을 수 없으므로, 방송하는 Windows PC에서 MediaMTX를 실행할 수 있습니다. 이 구성은 **OBS가 실행되는 같은 PC에서 방송할 때** 사용하는 개인 방송용 구성입니다.
+
+1. Docker Desktop을 설치하고 실행합니다.
+2. `START_PC_MEDIA_SERVER.bat`을 실행합니다. MediaMTX가 RTMP `localhost:1935`와 HLS `localhost:8888`에서 시작됩니다.
+3. 시청자가 외부 인터넷에서 HLS를 볼 수 있게 하려면 HTTPS 터널이 필요합니다. Cloudflare Tunnel의 임시 Quick Tunnel을 사용할 경우 `cloudflared.exe`를 PATH에 등록한 뒤 `START_HLS_TUNNEL.bat`을 실행합니다. 콘솔에 표시되는 `https://....trycloudflare.com` 주소를 복사합니다. Quick Tunnel 주소는 임시 주소이며 재시작하면 바뀔 수 있습니다.
+4. Render Dashboard → `lantern-roblox-live` → Environment에서 다음 값을 설정합니다. `HLS_BASE_URL`에는 방금 받은 HTTPS 주소를 넣고, `RTMP_SERVER_URL`은 OBS가 같은 PC에서 실행될 때만 아래처럼 설정합니다.
+
+   ```text
+   RTMP_SERVER_URL=rtmp://localhost:1935
+   HLS_BASE_URL=https://여기에-임시-터널-주소
+   ```
+
+5. Render 서비스를 재배포한 뒤 LANTERN에서 OBS 방송 정보를 발급하고 OBS에 입력합니다.
+6. PC가 켜져 있고 Docker와 터널이 실행 중일 때만 외부 시청이 가능합니다. 방송이 끝나면 `STOP_PC_MEDIA_SERVER.bat`으로 MediaMTX를 중지할 수 있습니다.
+
+**주의:** Quick Tunnel은 임시 테스트/개인 방송용입니다. 주소 변경, PC 절전·종료, 인터넷 업로드 속도, 공유기/통신사 정책에 따라 방송이 끊길 수 있습니다. 여러 크리에이터가 각자 OBS로 송출하는 공개 플랫폼 운영에는 고정 도메인과 상시 가동 미디어 서버가 필요합니다. HLS 주소는 공개 재생 주소이므로 스트림 키나 비밀값을 URL에 넣지 마세요.
+
 
 1. Roblox 로그인 후 공개 팔로워 수가 100명 이상인지 확인합니다. 이 제한은 OBS와 브라우저 방송 모두에 적용됩니다. 서버도 방송 생성과 OBS 송출 인증 단계에서 다시 검사합니다.
 2. 사이트에서 `방송 시작`을 누르고 방송 제목을 입력해 송출 정보를 발급받습니다.

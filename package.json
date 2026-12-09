@@ -1,6 +1,6 @@
 {
   "name": "lantern-roblox-live",
-  "version": "0.6.9",
+  "version": "0.7.0",
   "private": true,
   "description": "LANTERN : Roblox Live - Roblox-connected video and livestream community platform",
   "main": "server.js",
