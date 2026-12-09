@@ -97,3 +97,7 @@ html{background:#0f0f0f}body.yt-shell{background:#0f0f0f;color:#f1f1f1;font-fami
 .following-item .btn{white-space:nowrap;font-size:10px;padding:7px 10px}
 .creator-stats{display:flex;flex-wrap:wrap;gap:7px 14px}
 @media(max-width:600px){.profile-actions{width:100%;margin-top:12px}.profile-actions .btn{flex:1}.following-item .btn{font-size:9px;padding:6px 8px}}
+
+/* Creator live controls: keep destructive end action visually separate from setup. */
+.btn-danger{background:#b83245;color:#fff;border:1px solid rgba(255,110,130,.45)}
+.btn-danger:hover{background:#d13b50}

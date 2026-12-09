@@ -1,3 +1,11 @@
+# Changelog
+
+## 0.8.2 - Creator live settings and separate end control
+- Opening Creator Studio during an active broadcast now opens the live management screen with **방송 설정** as the primary action.
+- OBS setup screen no longer shows a 방송 종료 button; closing setup keeps the session active.
+- Ending a live broadcast is separated into its own danger action with a confirmation step.
+- Active OBS settings explain how to reuse the stream settings already saved in OBS; the existing stream key is never re-exposed.
+
 # 변경 기록
 
 ## v0.8.0 — 크리에이터 소셜 기능 및 실시간 채팅

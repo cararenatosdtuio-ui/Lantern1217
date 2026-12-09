@@ -594,17 +594,28 @@ async function showStudio() {
   try {
     const active = await api('/api/me/live');
     if (active.live) {
-      if (active.live.transport === 'webrtc') {
-        showModal(`<div class="eyebrow">YOUR SITE LIVE</div><h2>진행 중인 사이트 방송</h2><p class="modal-sub">${esc(active.live.title)} · 브라우저 WebRTC 방송</p><p class="modal-sub">같은 계정으로 방송을 다시 연결하거나 현재 방송을 종료할 수 있어요.</p><div class="modal-actions"><button class="btn btn-primary" id="resumeSiteLive">방송 다시 연결</button><button class="btn btn-outline" id="endMyLive">방송 종료</button></div>`);
-        $('#resumeSiteLive').addEventListener('click', () => openSiteBroadcastStudio({ ...active.live, maxViewers: state.maxLiveViewers }));
-      } else {
-        showModal(`<div class="eyebrow">YOUR LIVE SESSION</div><h2>진행 중인 OBS 방송</h2><p class="modal-sub">${esc(active.live.title)} · 상태: ${esc(active.live.status)}</p><p class="modal-sub">방송을 중지한 뒤 ‘방송 종료’를 눌러 세션을 정리하세요. Roblox 팔로워 100명 기준은 LANTERN 팔로워가 아니라 Roblox 계정의 실제 팔로워 수로 확인합니다.</p><div class="modal-actions"><button class="btn btn-primary" id="endMyLive">방송 종료</button><button class="btn btn-outline" id="closeMyLive">닫기</button></div>`);
-        $('#closeMyLive').addEventListener('click', closeModal);
-      }
-      $('#endMyLive').addEventListener('click', async () => {
-        try { await api(`/api/live/${encodeURIComponent(active.live.id)}/end`, { method: 'POST', body: '{}' }); closeModal(); await loadLives(); toast('방송 세션을 종료했습니다.'); }
-        catch (err) { toast(err.message, 'error'); }
-      });
+      const live = active.live;
+      const openEndConfirmation = () => {
+        showModal(`<div class="eyebrow">END LIVE</div><h2>정말 방송을 종료할까요?</h2><p class="modal-sub">방송 제목: ${esc(live.title)}. 종료하면 시청자에게 방송이 종료된 것으로 표시됩니다.</p><div class="modal-actions"><button class="btn btn-danger" id="confirmEndMyLive">방송 종료</button><button class="btn btn-outline" id="cancelEndMyLive">취소</button></div>`);
+        $('#cancelEndMyLive').addEventListener('click', () => showActiveLiveManager(live));
+        $('#confirmEndMyLive').addEventListener('click', async () => {
+          const button = $('#confirmEndMyLive'); if (button) button.disabled = true;
+          try { await api(`/api/live/${encodeURIComponent(live.id)}/end`, { method: 'POST', body: '{}' }); closeModal(); await loadLives(); toast('방송을 종료했습니다.'); }
+          catch (err) { toast(err.message, 'error'); if (button) button.disabled = false; }
+        });
+      };
+      const showActiveLiveManager = current => {
+        const isObs = current.transport !== 'webrtc';
+        showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>진행 중인 방송 관리</h2><p class="modal-sub"><strong>${esc(current.title)}</strong></p><div class="stream-details"><div class="eyebrow">LIVE STATUS</div><p>${esc(current.status || '확인 중')} · ${isObs ? 'OBS 외부 송출' : '사이트 방송'}</p><p class="moderation-note">방송을 계속 진행하려면 이 창을 닫아도 됩니다. 방송 종료는 별도의 종료 메뉴에서만 실행됩니다.</p></div><div class="modal-actions"><button class="btn btn-primary" id="openLiveSettings">방송 설정</button><button class="btn btn-outline" id="closeLiveManager">닫기</button></div><div class="stream-details" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><p class="moderation-note">방송을 실제로 중단할 때만 아래 종료 기능을 사용하세요.</p><button class="btn btn-danger" id="openEndLive">방송 종료</button></div>`);
+        $('#closeLiveManager').addEventListener('click', closeModal);
+        $('#openEndLive').addEventListener('click', openEndConfirmation);
+        $('#openLiveSettings').addEventListener('click', () => {
+          if (!isObs) { openSiteBroadcastStudio({ ...current, maxViewers: state.maxLiveViewers }); return; }
+          showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>방송 설정</h2><p class="modal-sub"><strong>${esc(current.title)}</strong> · OBS 외부 송출</p><div class="stream-details"><p><strong>OBS 설정 경로</strong></p><ol class="steps"><li>OBS Studio를 열고 설정 → 방송으로 이동합니다.</li><li>서비스를 <strong>사용자 지정</strong>으로 설정합니다.</li><li>처음 방송을 만들 때 발급받은 서버 주소와 스트림 키가 OBS에 저장되어 있다면 그대로 사용합니다.</li><li>OBS에서 방송 시작을 누르면 LANTERN 라이브에 송출됩니다.</li></ol><p class="moderation-note">보안상 기존 스트림 키는 다시 표시하지 않습니다. 스트림 키를 잃어버렸다면 새 방송 세션을 만들어 새 키를 발급받아야 합니다.</p></div><div class="modal-actions"><button class="btn btn-primary" id="backLiveManager">확인</button></div>`);
+          $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
+        });
+      };
+      showActiveLiveManager(live);
       return;
     }
   } catch (err) { toast(err.message, 'error'); return; }
@@ -646,14 +657,10 @@ async function showStudio() {
         <label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="streamKeyText">${esc(result.streamKey)}</code><button data-copy="streamKeyText">복사</button></div>
         <label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(result.playbackUrl)}</code></div></div>
         <ol class="steps"><li>OBS Studio → 설정 → 방송에서 서비스는 <strong>사용자 지정</strong>을 선택합니다.</li><li>서버와 스트림 키를 각각 입력합니다.</li><li>OBS에서 방송 시작을 누른 뒤 LANTERN LIVE 라이브 탭에서 확인합니다.</li></ol>
-        <p class="moderation-note">${esc(result.warning)} OBS 방송을 종료한 뒤 이 화면에서 LANTERN 방송도 종료하세요. 스트림 키는 비밀번호처럼 취급하고 외부에 공유하지 마세요.</p>
-        <div class="modal-actions"><button class="btn btn-outline" id="finishSetup">정보 닫기</button><button class="btn btn-primary" id="endCreatedLive">방송 종료</button></div>`);
+        <p class="moderation-note">${esc(result.warning)} OBS에서 방송을 시작하면 LANTERN 라이브에 표시됩니다. 방송 설정 창을 닫아도 방송 세션은 유지됩니다. 스트림 키는 비밀번호처럼 취급하고 외부에 공유하지 마세요.</p>
+        <div class="modal-actions"><button class="btn btn-primary" id="finishSetup">설정 완료</button></div>`);
       $$('[data-copy]').forEach(button => button.addEventListener('click', async () => { const text = $(`#${button.dataset.copy}`).textContent; await navigator.clipboard.writeText(text); toast('복사했습니다.'); }));
       $('#finishSetup').addEventListener('click', () => { closeModal(); loadLives(); setPage('live'); });
-      $('#endCreatedLive').addEventListener('click', async () => {
-        try { await api(`/api/live/${encodeURIComponent(result.id)}/end`, { method: 'POST', body: '{}' }); closeModal(); await loadLives(); toast('방송 세션을 종료했습니다.'); }
-        catch (err) { toast(err.message, 'error'); }
-      });
     } catch (err) { toast(err.message, 'error'); }
   });
 }
