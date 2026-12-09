@@ -1,0 +1,836 @@
+'use strict';
+
+require('dotenv').config();
+const path = require('node:path');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const express = require('express');
+const session = require('express-session');
+const { DatabaseSync } = require('node:sqlite');
+const multer = require('multer');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+
+const app = express();
+const hlsOrigin = (() => { try { return new URL(process.env.HLS_BASE_URL || 'http://localhost:8888').origin; } catch { return 'http://localhost:8888'; } })();
+const PORT = Number(process.env.PORT || 3000);
+const maxUploadBytes = Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024);
+const ROOT = __dirname;
+const DATA_DIR = path.join(ROOT, '.data');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function resolveSessionSecret() {
+  const supplied = String(process.env.SESSION_SECRET || '').trim();
+  if (supplied) {
+    if (process.env.NODE_ENV === 'production' && supplied.length < 32) {
+      throw new Error('SESSION_SECRET must be at least 32 characters in production.');
+    }
+    return supplied;
+  }
+
+  if (process.env.NODE_ENV !== 'production') {
+    return 'development-only-change-this-session-secret';
+  }
+
+  // For a zero-configuration public demo, generate a cryptographically random
+  // secret once and keep it beside the SQLite session store. If the host resets
+  // its ephemeral .data directory, users may need to sign in again.
+  const secretFile = path.join(DATA_DIR, '.session-secret');
+  try {
+    const saved = fs.readFileSync(secretFile, 'utf8').trim();
+    if (saved.length >= 64) return saved;
+  } catch { /* Create the secret below. */ }
+
+  const generated = crypto.randomBytes(48).toString('base64url');
+  try {
+    fs.writeFileSync(secretFile, generated, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    console.warn('SESSION_SECRET was generated locally. Sessions may reset if the host clears ephemeral storage.');
+    return generated;
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      const saved = fs.readFileSync(secretFile, 'utf8').trim();
+      if (saved.length >= 64) return saved;
+    }
+    throw new Error(`Could not create SESSION_SECRET: ${error.message}`);
+  }
+}
+const requiredSecret = resolveSessionSecret();
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'lantern.sqlite'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+db.exec(`
+CREATE TABLE IF NOT EXISTS sessions (
+  sid TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+  user_id TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  profile_url TEXT NOT NULL,
+  avatar_url TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS videos (
+  id TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL REFERENCES users(user_id),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  source TEXT NOT NULL DEFAULT 'other',
+  original_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS likes (
+  video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(video_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS comments (
+  id TEXT PRIMARY KEY,
+  video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  creator_id TEXT NOT NULL REFERENCES users(user_id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS lives (
+  id TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL REFERENCES users(user_id),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  stream_path TEXT NOT NULL UNIQUE,
+  publish_key_hash TEXT NOT NULL,
+  transport TEXT NOT NULL DEFAULT 'rtmp',
+  status TEXT NOT NULL DEFAULT 'starting',
+  last_heartbeat_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ended_at TEXT
+);
+CREATE TABLE IF NOT EXISTS live_viewers (
+  live_id TEXT NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(live_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS live_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  live_id TEXT NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
+  from_user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  to_user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS live_messages (
+  id TEXT PRIMARY KEY,
+  live_id TEXT NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
+  creator_id TEXT NOT NULL REFERENCES users(user_id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY,
+  reporter_id TEXT NOT NULL REFERENCES users(user_id),
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  details TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_videos_status_created ON videos(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_lives_status_created ON lives(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_comments_video_created ON comments(video_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_live_messages_live_created ON live_messages(live_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_live_signals_target ON live_signals(live_id, to_user_id, id);
+CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers(live_id, last_seen_at);
+CREATE TABLE IF NOT EXISTS support_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  contact_email TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_support_status_created ON support_requests(status, created_at DESC);
+`);
+const liveColumns = new Set(db.prepare('PRAGMA table_info(lives)').all().map(column => column.name));
+if (!liveColumns.has('transport')) db.exec("ALTER TABLE lives ADD COLUMN transport TEXT NOT NULL DEFAULT 'rtmp'");
+if (!liveColumns.has('last_heartbeat_at')) db.exec('ALTER TABLE lives ADD COLUMN last_heartbeat_at TEXT');
+const videoColumns = new Set(db.prepare('PRAGMA table_info(videos)').all().map(column => column.name));
+if (!videoColumns.has('source')) db.exec("ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'other'");
+if (!videoColumns.has('original_name')) db.exec("ALTER TABLE videos ADD COLUMN original_name TEXT NOT NULL DEFAULT ''");
+
+class SQLiteSessionStore extends session.Store {
+  get(sid, callback) {
+    try {
+      const row = db.prepare('SELECT expires_at, data FROM sessions WHERE sid=?').get(sid);
+      if (!row) return callback(null, null);
+      if (row.expires_at <= Date.now()) { db.prepare('DELETE FROM sessions WHERE sid=?').run(sid); return callback(null, null); }
+      callback(null, JSON.parse(row.data));
+    } catch (error) { callback(error); }
+  }
+  set(sid, sess, callback) {
+    try {
+      const expires = sess.cookie && sess.cookie.expires ? new Date(sess.cookie.expires).getTime() : Date.now() + Number(sess.cookie?.maxAge || 86400000);
+      db.prepare('INSERT INTO sessions (sid, expires_at, data) VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET expires_at=excluded.expires_at, data=excluded.data').run(sid, expires, JSON.stringify(sess));
+      if (callback) callback(null);
+    } catch (error) { if (callback) callback(error); }
+  }
+  touch(sid, sess, callback) {
+    try {
+      const expires = sess.cookie && sess.cookie.expires ? new Date(sess.cookie.expires).getTime() : Date.now() + Number(sess.cookie?.maxAge || 86400000);
+      db.prepare('UPDATE sessions SET expires_at=? WHERE sid=?').run(expires, sid);
+      if (callback) callback(null);
+    } catch (error) { if (callback) callback(error); }
+  }
+  destroy(sid, callback) {
+    try { db.prepare('DELETE FROM sessions WHERE sid=?').run(sid); if (callback) callback(null); }
+    catch (error) { if (callback) callback(error); }
+  }
+}
+app.set('trust proxy', process.env.NODE_ENV === 'production' ? 1 : false);
+app.disable('x-powered-by');
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://cdn.jsdelivr.net'],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'https://*.rbxcdn.com', 'https://tr.rbxcdn.com', 'https://www.roblox.com'],
+      mediaSrc: ["'self'", 'blob:', hlsOrigin],
+      connectSrc: ["'self'", 'https://friends.roblox.com', hlsOrigin],
+      frameAncestors: ["'none'"],
+      objectSrc: ["'none'"],
+      upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null
+    }
+  },
+  crossOriginEmbedderPolicy: false
+}));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+app.use(session({
+  store: new SQLiteSessionStore(),
+  name: 'lantern.sid',
+  secret: requiredSecret,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 1000 * 60 * 60 * 24 * 14
+  }
+}));
+app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'] }));
+
+const apiLimiter = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false });
+const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 15, standardHeaders: 'draft-7', legacyHeaders: false });
+const uploadLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 6, standardHeaders: 'draft-7', legacyHeaders: false });
+const supportLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
+app.use('/api', apiLimiter);
+
+function makeId(bytes = 16) { return crypto.randomBytes(bytes).toString('hex'); }
+function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
+function cleanText(value, max) { return String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max); }
+function safeUser(row) {
+  return row ? {
+    userId: row.user_id,
+    username: row.username,
+    displayName: row.display_name,
+    profileUrl: row.profile_url,
+    avatarUrl: row.avatar_url || null
+  } : null;
+}
+function isConfigured() { return Boolean(String(process.env.ROBLOX_CLIENT_ID || '').trim()); }
+function robloxRedirectUri(req) {
+  const configured = String(process.env.ROBLOX_REDIRECT_URI || '').trim();
+  return configured || `${publicOrigin(req)}/auth/roblox/callback`;
+}
+function ensureCsrf(req) {
+  if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(24).toString('hex');
+  return req.session.csrfToken;
+}
+function requireAuth(req, res, next) {
+  if (!req.session.userId) return res.status(401).json({ error: 'Roblox 로그인이 필요합니다.' });
+  next();
+}
+function requireCsrf(req, res, next) {
+  const sent = req.get('x-csrf-token');
+  if (!sent || !req.session.csrfToken || sent !== req.session.csrfToken) {
+    return res.status(403).json({ error: '보안 토큰이 만료되었습니다. 페이지를 새로고침해 주세요.' });
+  }
+  next();
+}
+function isAdmin(userId) {
+  const ids = (process.env.ADMIN_ROBLOX_USER_IDS || '').split(',').map(v => v.trim()).filter(Boolean);
+  return ids.includes(String(userId));
+}
+function publicOrigin(req) {
+  return (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+}
+function hlsBase() { return (process.env.HLS_BASE_URL || 'http://localhost:8888').replace(/\/$/, ''); }
+
+// Health check is deliberately unauthenticated for local orchestration.
+app.get('/api/health', (req, res) => res.json({ ok: true, service: 'lantern-roblox-live', time: new Date().toISOString() }));
+app.get('/api/bootstrap', (req, res) => {
+  res.json({
+    user: safeUser(req.session.userId ? db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.session.userId) : null),
+    csrfToken: ensureCsrf(req),
+    robloxConfigured: isConfigured(),
+    robloxRedirectUri: robloxRedirectUri(req),
+    robloxPlaceId: process.env.ROBLOX_PLACE_ID || null,
+    isAdmin: Boolean(req.session.userId && isAdmin(req.session.userId)),
+    streamConfigured: true,
+    maxLiveViewers: Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3)),
+    maxUploadBytes: maxUploadBytes
+  });
+});
+
+// Roblox OAuth authorization-code flow with state + PKCE.
+app.get('/auth/roblox', authLimiter, (req, res) => {
+  if (!isConfigured()) return res.status(503).send('Roblox OAuth Client ID가 아직 설정되지 않았습니다. Creator Hub에서 앱을 등록한 뒤 ROBLOX_CLIENT_ID를 서버 환경 변수에 입력하세요. PKCE 공개 클라이언트는 Client Secret 없이 사용할 수 있습니다.');
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const state = crypto.randomBytes(24).toString('hex');
+  const redirectUri = robloxRedirectUri(req);
+  req.session.oauth = { verifier, state, redirectUri, createdAt: Date.now() };
+  const url = new URL('https://apis.roblox.com/oauth/v1/authorize');
+  url.search = new URLSearchParams({
+    client_id: process.env.ROBLOX_CLIENT_ID,
+    redirect_uri: redirectUri,
+    scope: 'openid profile',
+    response_type: 'code',
+    state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256'
+  }).toString();
+  res.redirect(url.toString());
+});
+
+app.get('/auth/roblox/callback', authLimiter, async (req, res) => {
+  const oauth = req.session.oauth;
+  delete req.session.oauth;
+  if (!oauth || Date.now() - oauth.createdAt > 10 * 60_000 || req.query.state !== oauth.state || typeof req.query.code !== 'string') {
+    return res.status(400).send('Roblox 로그인 확인에 실패했습니다. 다시 시도해 주세요.');
+  }
+  try {
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: req.query.code,
+      redirect_uri: oauth.redirectUri || robloxRedirectUri(req),
+      code_verifier: oauth.verifier
+    });
+    const tokenHeaders = { 'Content-Type': 'application/x-www-form-urlencoded' };
+    const clientSecret = String(process.env.ROBLOX_CLIENT_SECRET || '').trim();
+    if (clientSecret) {
+      // Confidential client: keep the secret exclusively on the server.
+      const basic = Buffer.from(`${process.env.ROBLOX_CLIENT_ID}:${clientSecret}`).toString('base64');
+      tokenHeaders.Authorization = `Basic ${basic}`;
+    } else {
+      // Public PKCE client: client_id + code_verifier; no client secret is sent.
+      form.set('client_id', process.env.ROBLOX_CLIENT_ID);
+    }
+    const tokenResponse = await fetch('https://apis.roblox.com/oauth/v1/token', {
+      method: 'POST',
+      headers: tokenHeaders,
+      body: form,
+      signal: AbortSignal.timeout(12_000)
+    });
+    if (!tokenResponse.ok) throw new Error(`Token exchange failed (${tokenResponse.status})`);
+    const tokenData = await tokenResponse.json();
+    const infoResponse = await fetch('https://apis.roblox.com/oauth/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      signal: AbortSignal.timeout(12_000)
+    });
+    if (!infoResponse.ok) throw new Error(`Roblox userinfo failed (${infoResponse.status})`);
+    const info = await infoResponse.json();
+    if (!/^\d+$/.test(String(info.sub || ''))) throw new Error('Roblox user ID가 응답에 없습니다.');
+    const user = {
+      user_id: String(info.sub),
+      username: cleanText(info.preferred_username || info.nickname || info.name || `Roblox${info.sub}`, 40),
+      display_name: cleanText(info.name || info.nickname || info.preferred_username || 'Roblox Creator', 60),
+      profile_url: `https://www.roblox.com/users/${encodeURIComponent(info.sub)}/profile`,
+      avatar_url: typeof info.picture === 'string' ? info.picture : null
+    };
+    db.prepare(`INSERT INTO users (user_id, username, display_name, profile_url, avatar_url, updated_at)
+      VALUES (@user_id, @username, @display_name, @profile_url, @avatar_url, datetime('now'))
+      ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, display_name=excluded.display_name,
+      profile_url=excluded.profile_url, avatar_url=excluded.avatar_url, updated_at=datetime('now')`).run(user);
+    await new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
+    req.session.userId = user.user_id;
+    ensureCsrf(req);
+    res.redirect('/?login=success');
+  } catch (err) {
+    console.error('Roblox OAuth error:', err.message);
+    res.status(502).send('Roblox 로그인 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+  }
+});
+
+app.post('/auth/logout', requireAuth, requireCsrf, (req, res) => {
+  req.session.destroy(err => {
+    if (err) return res.status(500).json({ error: '로그아웃에 실패했습니다.' });
+    res.clearCookie('lantern.sid');
+    res.json({ ok: true });
+  });
+});
+
+const followerCache = new Map();
+async function getFollowerCount(userId) {
+  const cached = followerCache.get(String(userId));
+  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.count;
+  try {
+    const response = await fetch(`https://friends.roblox.com/v1/users/${encodeURIComponent(userId)}/followers/count`, { signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) return cached?.count ?? null;
+    const json = await response.json();
+    const count = Number(json.count);
+    if (!Number.isFinite(count)) return null;
+    followerCache.set(String(userId), { count, at: Date.now() });
+    return count;
+  } catch { return cached?.count ?? null; }
+}
+
+app.get('/api/creators', async (req, res) => {
+  const q = cleanText(req.query.q, 80);
+  const limit = Math.min(30, Math.max(1, Number(req.query.limit) || 20));
+  const rows = q
+    ? db.prepare(`SELECT * FROM users WHERE username LIKE ? OR display_name LIKE ? ORDER BY updated_at DESC LIMIT ?`).all(`%${q}%`, `%${q}%`, limit)
+    : db.prepare('SELECT * FROM users ORDER BY updated_at DESC LIMIT ?').all(limit);
+  const items = await Promise.all(rows.map(async row => ({ ...safeUser(row), followersCount: await getFollowerCount(row.user_id) })));
+  res.json({ items });
+});
+
+app.get('/api/creators/:id', async (req, res) => {
+  if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
+  const user = db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.params.id);
+  if (!user) return res.status(404).json({ error: '아직 LANTERN LIVE에 가입하지 않은 크리에이터입니다.' });
+  const videos = db.prepare(`SELECT id, title, description, source, created_at, size_bytes FROM videos WHERE creator_id = ? AND status = 'approved' ORDER BY created_at DESC LIMIT 24`).all(user.user_id);
+  const lives = db.prepare(`SELECT id, title, description, created_at FROM lives WHERE creator_id = ? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 5`).all(user.user_id);
+  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id) }, videos, lives });
+});
+
+app.get('/api/videos', (req, res) => {
+  const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 24));
+  const rows = db.prepare(`SELECT v.id, v.creator_id, v.title, v.description, v.mime_type, v.source, v.created_at,
+      u.username, u.display_name, u.avatar_url,
+      (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes_count,
+      (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments_count
+    FROM videos v JOIN users u ON u.user_id=v.creator_id
+    WHERE v.status='approved' ORDER BY v.created_at DESC LIMIT ?`).all(limit);
+  res.json({ items: rows.map(v => ({
+    id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source,
+    createdAt: v.created_at, mediaUrl: `/media/${encodeURIComponent(v.id)}`,
+    likes: v.likes_count, comments: v.comments_count,
+    creator: { userId: v.creator_id, username: v.username, displayName: v.display_name, avatarUrl: v.avatar_url }
+  })) });
+});
+
+app.get('/media/:id', (req, res) => {
+  const row = db.prepare("SELECT file_name, mime_type FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  if (!row) return res.status(404).end();
+  const file = path.join(UPLOAD_DIR, path.basename(row.file_name));
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.type(row.mime_type);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(file);
+});
+
+const directVideoTypes = new Set(['.mp4', '.webm', '.mov', '.m4v']);
+const transcodeVideoTypes = new Set(['.mkv', '.flv', '.ts', '.avi', '.mpeg', '.mpg']);
+const allowedVideoTypes = new Set([...directVideoTypes, ...transcodeVideoTypes]);
+const mimeByExtension = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.mkv': 'video/mp4', '.flv': 'video/mp4', '.ts': 'video/mp4', '.avi': 'video/mp4',
+  '.mpeg': 'video/mp4', '.mpg': 'video/mp4'
+};
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      cb(null, `${makeId(16)}${ext}`);
+    }
+  }),
+  limits: { fileSize: maxUploadBytes, files: 1, fields: 8 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedMime = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska', 'video/matroska', 'video/x-flv', 'video/mp2t', 'video/x-msvideo', 'application/octet-stream', 'application/x-matroska'];
+    const normalizedMime = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
+    const allowed = allowedVideoTypes.has(ext) && (allowedMime.includes(normalizedMime) || normalizedMime === '');
+    cb(allowed ? null : new Error('지원하는 동영상 형식은 MP4, WebM, MOV, MKV, FLV, TS, AVI입니다.'), allowed);
+  }
+});
+
+function runFfmpegTranscode(inputPath, outputPath) {
+  return new Promise((resolve, reject) => {
+    const binary = process.env.FFMPEG_PATH || 'ffmpeg';
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath,
+      '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+      '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', outputPath];
+    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-8000); });
+    child.once('error', error => reject(error));
+    child.once('close', code => code === 0 ? resolve() : reject(new Error(stderr || `FFmpeg 종료 코드 ${code}`)));
+  });
+}
+
+app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next) => {
+  upload.single('video')(req, res, err => {
+    if (err) return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? `업로드 한도(${Math.round(maxUploadBytes / 1024 / 1024)} MB)를 초과했습니다.` : err.message });
+    next();
+  });
+}, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: '업로드할 동영상 파일을 선택하세요.' });
+  const title = cleanText(req.body.title, 100);
+  const description = cleanText(req.body.description, 700);
+  const source = ['roblox_capture', 'obs_recording', 'other'].includes(req.body.source) ? req.body.source : 'other';
+  const originalName = cleanText(path.basename(req.file.originalname || 'video'), 180);
+  if (!title) {
+    fs.unlink(req.file.path, () => {});
+    return res.status(400).json({ error: '영상 제목을 입력하세요.' });
+  }
+
+  let finalFile = req.file;
+  const extension = path.extname(req.file.originalname || '').toLowerCase();
+  if (transcodeVideoTypes.has(extension)) {
+    const convertedName = `${makeId(16)}.mp4`;
+    const convertedPath = path.join(UPLOAD_DIR, convertedName);
+    try {
+      await runFfmpegTranscode(req.file.path, convertedPath);
+      const convertedStat = fs.statSync(convertedPath);
+      fs.unlink(req.file.path, () => {});
+      finalFile = { filename: convertedName, mimetype: 'video/mp4', size: convertedStat.size };
+    } catch (error) {
+      fs.unlink(req.file.path, () => {});
+      fs.unlink(convertedPath, () => {});
+      const missingFfmpeg = error.code === 'ENOENT';
+      return res.status(415).json({ error: missingFfmpeg
+        ? '이 OBS 녹화 형식을 변환하려면 FFmpeg가 필요합니다. Docker 실행을 사용하거나 OBS에서 파일 → 녹화 다시 다중화(Remux Recordings)로 MP4로 변환해 주세요.'
+        : '동영상 변환에 실패했습니다. OBS 녹화 파일이 정상인지 확인하거나 MP4로 다시 다중화해 주세요.' });
+    }
+  }
+
+  const id = makeId(12);
+  db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`)
+    .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', finalFile.size, source, originalName);
+  res.status(201).json({ ok: true, id, status: 'pending', source, message: '영상이 접수되었습니다. 검토 후 공개됩니다.' });
+});
+
+app.get('/api/videos/:id/comments', (req, res) => {
+  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
+  const items = db.prepare(`SELECT c.id, c.body, c.created_at, u.user_id, u.username, u.display_name, u.avatar_url
+    FROM comments c JOIN users u ON u.user_id=c.creator_id WHERE c.video_id=? ORDER BY c.created_at ASC LIMIT 100`).all(req.params.id);
+  res.json({ items });
+});
+
+app.post('/api/videos/:id/comments', requireAuth, requireCsrf, (req, res) => {
+  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
+  const body = cleanText(req.body.body, 500);
+  if (!body) return res.status(400).json({ error: '댓글 내용을 입력하세요.' });
+  const id = makeId(12);
+  db.prepare('INSERT INTO comments (id, video_id, creator_id, body) VALUES (?, ?, ?, ?)').run(id, req.params.id, req.session.userId, body);
+  res.status(201).json({ ok: true, id });
+});
+
+app.post('/api/videos/:id/like', requireAuth, requireCsrf, (req, res) => {
+  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
+  const existing = db.prepare('SELECT 1 FROM likes WHERE video_id=? AND user_id=?').get(req.params.id, req.session.userId);
+  if (existing) db.prepare('DELETE FROM likes WHERE video_id=? AND user_id=?').run(req.params.id, req.session.userId);
+  else db.prepare('INSERT INTO likes (video_id, user_id) VALUES (?, ?)').run(req.params.id, req.session.userId);
+  const count = db.prepare('SELECT COUNT(*) AS count FROM likes WHERE video_id=?').get(req.params.id).count;
+  res.json({ liked: !existing, likes: count });
+});
+
+app.get('/api/live', (req, res) => {
+  // A browser broadcaster that disappears without ending is marked offline after its heartbeat expires.
+  expireStaleSiteLives();
+  db.prepare("DELETE FROM live_viewers WHERE last_seen_at < datetime('now','-45 seconds')").run();
+  db.prepare("DELETE FROM live_signals WHERE created_at < datetime('now','-10 minutes')").run();
+  const rows = db.prepare(`SELECT l.id, l.creator_id, l.title, l.description, l.status, l.created_at, l.transport, l.stream_path,
+      u.username, u.display_name, u.avatar_url,
+      (SELECT COUNT(*) FROM live_viewers v WHERE v.live_id=l.id AND v.last_seen_at >= datetime('now','-45 seconds')) AS viewer_count
+    FROM lives l JOIN users u ON u.user_id=l.creator_id
+    WHERE l.status IN ('starting','live') ORDER BY l.created_at DESC LIMIT 40`).all();
+  res.json({ items: rows.map(l => ({
+    id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport,
+    viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
+    hlsUrl: l.transport === 'rtmp' ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
+    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url }
+  })) });
+});
+
+app.get('/api/me/live', requireAuth, (req, res) => {
+  expireStaleSiteLives();
+  const live = db.prepare("SELECT id, title, description, status, transport, created_at FROM lives WHERE creator_id=? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 1").get(req.session.userId);
+  res.json({ live: live || null });
+});
+
+app.post('/api/live', requireAuth, requireCsrf, (req, res) => {
+  const title = cleanText(req.body.title, 100);
+  const description = cleanText(req.body.description, 700);
+  const transport = req.body.transport === 'webrtc' ? 'webrtc' : 'rtmp';
+  if (!title) return res.status(400).json({ error: '방송 제목을 입력하세요.' });
+  const active = db.prepare("SELECT id FROM lives WHERE creator_id=? AND status IN ('starting','live')").get(req.session.userId);
+  if (active) return res.status(409).json({ error: '이미 진행 중인 방송이 있습니다. 먼저 방송을 종료하세요.' });
+  const id = makeId(10);
+  const publishKey = crypto.randomBytes(24).toString('base64url');
+  const streamPath = `live/${id}`;
+  db.prepare(`INSERT INTO lives (id, creator_id, title, description, stream_path, publish_key_hash, transport, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'starting')`).run(id, req.session.userId, title, description, streamPath, sha256(publishKey), transport);
+  if (transport === 'webrtc') {
+    return res.status(201).json({ ok: true, id, title, transport, maxViewers: Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3)) });
+  }
+  res.status(201).json({
+    ok: true, id, title, transport,
+    rtmpServer: process.env.RTMP_SERVER_URL || 'rtmp://localhost:1935',
+    streamKey: `${streamPath}?user=lantern&pass=${publishKey}`,
+    playbackUrl: `${hlsBase()}/${streamPath}/index.m3u8`,
+    warning: '스트림 키는 비밀번호와 같습니다. 누구에게도 공개하지 마세요.'
+  });
+});
+
+function expireStaleSiteLive(liveId) {
+  const expired = db.prepare("SELECT id FROM lives WHERE id=? AND transport='webrtc' AND status='live' AND last_heartbeat_at < datetime('now','-45 seconds')").get(liveId);
+  if (!expired) return false;
+  db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE id=?").run(liveId);
+  db.prepare('DELETE FROM live_viewers WHERE live_id=?').run(liveId);
+  db.prepare('DELETE FROM live_signals WHERE live_id=?').run(liveId);
+  return true;
+}
+function expireStaleSiteLives() {
+  const expired = db.prepare("SELECT id FROM lives WHERE transport='webrtc' AND status='live' AND last_heartbeat_at < datetime('now','-45 seconds')").all();
+  for (const row of expired) expireStaleSiteLive(row.id);
+  db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE transport='webrtc' AND status='starting' AND created_at < datetime('now','-5 minutes')").run();
+}
+function getIceServers() {
+  const servers = [{ urls: process.env.STUN_URL || 'stun:stun.l.google.com:19302' }];
+  const turnUrls = String(process.env.TURN_URLS || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (turnUrls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+    servers.push({ urls: turnUrls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+  }
+  return servers;
+}
+function activeViewerCount(liveId) {
+  db.prepare("DELETE FROM live_viewers WHERE live_id=? AND last_seen_at < datetime('now','-45 seconds')").run(liveId);
+  return Number(db.prepare('SELECT COUNT(*) AS count FROM live_viewers WHERE live_id=?').get(liveId).count);
+}
+function pruneLiveSignals(liveId) {
+  db.prepare("DELETE FROM live_signals WHERE live_id=? AND created_at < datetime('now','-10 minutes')").run(liveId);
+}
+
+// Browser-native live sessions: only signaling passes through this server.
+// Audio/video uses direct WebRTC peer-to-peer connections (no server transcoding).
+app.post('/api/live/:id/start', requireAuth, requireCsrf, (req, res) => {
+  const result = db.prepare("UPDATE lives SET status='live', last_heartbeat_at=datetime('now') WHERE id=? AND creator_id=? AND transport='webrtc' AND status IN ('starting','live')").run(req.params.id, req.session.userId);
+  if (!result.changes) return res.status(404).json({ error: '시작 대기 중인 사이트 방송을 찾지 못했습니다.' });
+  res.json({ ok: true, iceServers: getIceServers() });
+});
+
+app.post('/api/live/:id/join', requireAuth, requireCsrf, (req, res) => {
+  expireStaleSiteLive(req.params.id);
+  const live = db.prepare("SELECT id, creator_id, transport, status FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live || live.transport !== 'webrtc') return res.status(404).json({ error: '사이트 방송을 찾을 수 없습니다.' });
+  if (live.creator_id === req.session.userId) return res.status(400).json({ error: '방송자는 시청자로 참가할 수 없습니다.' });
+  const maxViewers = Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3));
+  const count = activeViewerCount(live.id);
+  const existing = db.prepare('SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=?').get(live.id, req.session.userId);
+  if (!existing && count >= maxViewers) return res.status(409).json({ error: `현재 사이트 방송은 최대 ${maxViewers}명까지 시청할 수 있습니다. 방송자의 업로드 대역폭을 보호하기 위한 제한입니다.` });
+  // Drop any stale signaling left by a previous tab/session for this viewer.
+  db.prepare('DELETE FROM live_signals WHERE live_id=? AND (from_user_id=? OR to_user_id=?)').run(live.id, req.session.userId, req.session.userId);
+  db.prepare(`INSERT INTO live_viewers (live_id, user_id, last_seen_at) VALUES (?, ?, datetime('now'))
+    ON CONFLICT(live_id, user_id) DO UPDATE SET last_seen_at=datetime('now')`).run(live.id, req.session.userId);
+  res.status(200).json({ ok: true, role: 'viewer', creatorId: live.creator_id, viewerCount: count + (existing ? 0 : 1), maxViewers, iceServers: getIceServers() });
+});
+
+app.post('/api/live/:id/heartbeat', requireAuth, requireCsrf, (req, res) => {
+  expireStaleSiteLive(req.params.id);
+  const live = db.prepare("SELECT id, creator_id, transport FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live || live.transport !== 'webrtc') return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
+  if (live.creator_id === req.session.userId) {
+    db.prepare("UPDATE lives SET last_heartbeat_at=datetime('now') WHERE id=?").run(live.id);
+  } else {
+    const result = db.prepare("UPDATE live_viewers SET last_seen_at=datetime('now') WHERE live_id=? AND user_id=?").run(live.id, req.session.userId);
+    if (!result.changes) return res.status(403).json({ error: '시청 참가를 먼저 등록하세요.' });
+  }
+  res.json({ ok: true, viewerCount: activeViewerCount(live.id) });
+});
+
+app.post('/api/live/:id/leave', requireAuth, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM live_viewers WHERE live_id=? AND user_id=?').run(req.params.id, req.session.userId);
+  db.prepare('DELETE FROM live_signals WHERE live_id=? AND (from_user_id=? OR to_user_id=?)').run(req.params.id, req.session.userId, req.session.userId);
+  res.json({ ok: true });
+});
+
+app.get('/api/live/:id/signals', requireAuth, (req, res) => {
+  expireStaleSiteLive(req.params.id);
+  const live = db.prepare("SELECT id, creator_id, transport, status FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live || live.transport !== 'webrtc') return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
+  const isHost = live.creator_id === req.session.userId;
+  if (!isHost && !db.prepare('SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=?').get(live.id, req.session.userId)) {
+    return res.status(403).json({ error: '시청 참가를 먼저 등록하세요.' });
+  }
+  const after = Math.max(0, Number.parseInt(req.query.after, 10) || 0);
+  pruneLiveSignals(live.id);
+  const items = db.prepare('SELECT id, from_user_id, payload FROM live_signals WHERE live_id=? AND to_user_id=? AND id>? ORDER BY id ASC LIMIT 80')
+    .all(live.id, req.session.userId, after)
+    .map(row => ({ id: row.id, fromUserId: row.from_user_id, payload: JSON.parse(row.payload) }));
+  res.json({ items });
+});
+
+app.post('/api/live/:id/signals', requireAuth, requireCsrf, (req, res) => {
+  const live = db.prepare("SELECT id, creator_id, transport, status FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live || live.transport !== 'webrtc') return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
+  const targetUserId = String(req.body.targetUserId || '');
+  const payload = req.body.payload;
+  if (!/^\d{1,20}$/.test(targetUserId) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return res.status(400).json({ error: '잘못된 WebRTC 신호입니다.' });
+  const payloadJson = JSON.stringify(payload);
+  if (payloadJson.length > 120_000 || !['offer', 'answer', 'candidate'].includes(payload.type)) return res.status(400).json({ error: '신호 크기 또는 형식이 올바르지 않습니다.' });
+  if (['offer', 'answer'].includes(payload.type) && (typeof payload.sdp !== 'string' || payload.sdp.length > 100_000)) return res.status(400).json({ error: 'SDP 내용이 올바르지 않습니다.' });
+  if (payload.type === 'candidate' && (!payload.candidate || typeof payload.candidate.candidate !== 'string' || payload.candidate.candidate.length > 5_000)) return res.status(400).json({ error: 'ICE 후보 값이 올바르지 않습니다.' });
+  const isHost = live.creator_id === req.session.userId;
+  if (isHost) {
+    if (!db.prepare("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND last_seen_at >= datetime('now','-45 seconds')").get(live.id, targetUserId)) return res.status(403).json({ error: '현재 방송에 참가한 시청자가 아닙니다.' });
+    if (!['answer', 'candidate'].includes(payload.type)) return res.status(400).json({ error: '방송자는 answer 또는 candidate만 보낼 수 있습니다.' });
+  } else {
+    if (targetUserId !== live.creator_id || !db.prepare('SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=?').get(live.id, req.session.userId)) return res.status(403).json({ error: '방송 연결 권한이 없습니다.' });
+    if (!['offer', 'candidate'].includes(payload.type)) return res.status(400).json({ error: '시청자는 offer 또는 candidate만 보낼 수 있습니다.' });
+  }
+  const result = db.prepare('INSERT INTO live_signals (live_id, from_user_id, to_user_id, payload) VALUES (?, ?, ?, ?)')
+    .run(live.id, req.session.userId, targetUserId, payloadJson);
+  res.status(201).json({ ok: true, id: Number(result.lastInsertRowid) });
+});
+
+
+app.get('/api/live/:id/messages', (req, res) => {
+  const live = db.prepare("SELECT id FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live) return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
+  const items = db.prepare(`SELECT m.id, m.body, m.created_at, u.user_id, u.username, u.display_name, u.avatar_url
+    FROM live_messages m JOIN users u ON u.user_id=m.creator_id
+    WHERE m.live_id=? ORDER BY m.created_at DESC LIMIT 60`).all(req.params.id).reverse();
+  res.json({ items });
+});
+
+const chatLimiter = rateLimit({ windowMs: 10_000, limit: 6, standardHeaders: 'draft-7', legacyHeaders: false });
+app.post('/api/live/:id/messages', requireAuth, requireCsrf, chatLimiter, (req, res) => {
+  const live = db.prepare("SELECT id FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
+  if (!live) return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
+  const body = cleanText(req.body.body, 300);
+  if (!body) return res.status(400).json({ error: '채팅 내용을 입력하세요.' });
+  const id = makeId(12);
+  db.prepare('INSERT INTO live_messages (id, live_id, creator_id, body) VALUES (?, ?, ?, ?)').run(id, req.params.id, req.session.userId, body);
+  res.status(201).json({ ok: true, id });
+});
+
+app.post('/api/live/:id/end', requireAuth, requireCsrf, (req, res) => {
+  const result = db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE id=? AND creator_id=? AND status IN ('starting','live')").run(req.params.id, req.session.userId);
+  if (!result.changes) return res.status(404).json({ error: '진행 중인 본인 방송을 찾지 못했습니다.' });
+  db.prepare('DELETE FROM live_viewers WHERE live_id=?').run(req.params.id);
+  db.prepare('DELETE FROM live_signals WHERE live_id=?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// MediaMTX calls this endpoint for each publish/read authorization request.
+// Publish: path is public live/<id>, credentials are user=lantern and pass=<secret>.
+// Read: only an active public stream is allowed.
+app.post('/api/internal/mediamtx-auth', (req, res) => {
+  const payload = req.body || {};
+  const action = String(payload.action || '');
+  const streamPath = String(payload.path || '').replace(/^\/+|\/+$/g, '');
+  const liveId = streamPath.startsWith('live/') ? streamPath.slice(5) : '';
+  if (!liveId) return res.sendStatus(401);
+  const live = db.prepare('SELECT * FROM lives WHERE id=?').get(liveId);
+  if (!live) return res.sendStatus(401);
+  if (action === 'publish') {
+    const ok = payload.user === 'lantern' && typeof payload.password === 'string' && sha256(payload.password) === live.publish_key_hash && live.status !== 'ended';
+    if (!ok) return res.sendStatus(401);
+    db.prepare("UPDATE lives SET status='live' WHERE id=? AND status='starting'").run(liveId);
+    return res.sendStatus(200);
+  }
+  if (action === 'read' || action === 'playback') {
+    return ['starting', 'live'].includes(live.status) ? res.sendStatus(200) : res.sendStatus(401);
+  }
+  return res.sendStatus(401);
+});
+
+app.post('/api/reports', requireAuth, requireCsrf, (req, res) => {
+  const targetType = ['video', 'live', 'creator', 'comment'].includes(req.body.targetType) ? req.body.targetType : null;
+  const targetId = cleanText(req.body.targetId, 80);
+  const reason = cleanText(req.body.reason, 80);
+  const details = cleanText(req.body.details, 500);
+  if (!targetType || !targetId || !reason) return res.status(400).json({ error: '신고 대상과 사유를 선택하세요.' });
+  db.prepare('INSERT INTO reports (id, reporter_id, target_type, target_id, reason, details) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(makeId(12), req.session.userId, targetType, targetId, reason, details);
+  res.status(201).json({ ok: true, message: '신고가 접수되었습니다.' });
+});
+
+app.post('/api/support-requests', supportLimiter, (req, res) => {
+  // Honeypot field catches basic automated spam without collecting visitor IP addresses.
+  if (String(req.body.website || '').trim()) return res.status(200).json({ ok: true });
+  const category = ['privacy', 'account', 'safety', 'technical', 'other'].includes(req.body.category) ? req.body.category : null;
+  const email = cleanText(req.body.email, 254);
+  const message = cleanText(req.body.message, 2000);
+  if (!category || message.length < 10) return res.status(400).json({ error: '문의 유형과 10자 이상의 문의 내용을 입력해 주세요.' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: '회신 이메일 형식을 확인해 주세요.' });
+  const id = makeId(8);
+  db.prepare('INSERT INTO support_requests (id, user_id, contact_email, category, message) VALUES (?, ?, ?, ?, ?)')
+    .run(id, req.session.userId || null, email, category, message);
+  res.status(201).json({ ok: true, id });
+});
+
+app.get('/api/admin/support-requests', requireAuth, (req, res) => {
+  if (!isAdmin(req.session.userId)) return res.sendStatus(403);
+  const items = db.prepare('SELECT id, user_id AS userId, contact_email AS email, category, message, status, created_at AS createdAt FROM support_requests ORDER BY created_at DESC LIMIT 100').all();
+  res.json({ items });
+});
+
+app.post('/api/admin/support-requests/:id/close', requireAuth, requireCsrf, (req, res) => {
+  if (!isAdmin(req.session.userId)) return res.sendStatus(403);
+  const result = db.prepare("UPDATE support_requests SET status='closed' WHERE id=? AND status='open'").run(req.params.id);
+  if (!result.changes) return res.status(404).json({ error: '열려 있는 문의를 찾지 못했습니다.' });
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/pending', requireAuth, (req, res) => {
+  if (!isAdmin(req.session.userId)) return res.sendStatus(403);
+  const items = db.prepare(`SELECT v.id, v.title, v.description, v.created_at, v.size_bytes, v.source, v.original_name, u.user_id, u.username
+    FROM videos v JOIN users u ON u.user_id=v.creator_id WHERE v.status='pending' ORDER BY v.created_at ASC`).all();
+  res.json({ items });
+});
+app.post('/api/admin/videos/:id/:decision', requireAuth, requireCsrf, (req, res) => {
+  if (!isAdmin(req.session.userId)) return res.sendStatus(403);
+  const status = req.params.decision === 'approve' ? 'approved' : req.params.decision === 'reject' ? 'rejected' : null;
+  if (!status) return res.status(400).json({ error: '잘못된 검토 명령입니다.' });
+  const result = db.prepare("UPDATE videos SET status=? WHERE id=? AND status='pending'").run(status, req.params.id);
+  if (!result.changes) return res.status(404).json({ error: '검토 대기 영상을 찾지 못했습니다.' });
+  res.json({ ok: true, status });
+});
+
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api/') || req.path.startsWith('/auth/') || req.path.startsWith('/media/')) return next();
+  res.sendFile(path.join(ROOT, 'public', 'index.html'));
+});
+
+app.use((err, req, res, _next) => {
+  console.error('Request error:', err.message);
+  if (res.headersSent) return;
+  res.status(500).json({ error: '서버 오류가 발생했습니다. 서버 로그를 확인하세요.' });
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`LANTERN : Roblox Live is running at http://localhost:${PORT}`);
+  if (!isConfigured()) console.warn('Roblox OAuth is not configured. Add ROBLOX_CLIENT_ID to enable Roblox login (PKCE client secret is optional).');
+});

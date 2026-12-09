@@ -1,0 +1,946 @@
+'use strict';
+
+const state = { user: null, csrf: '', robloxConfigured: false, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
+let liveChatTimer = null;
+let currentLiveHls = null;
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+const profileLink = id => `https://www.roblox.com/users/${encodeURIComponent(id)}/profile`;
+const avatar = (url, sizeClass = '') => `<img class="avatar ${sizeClass}" src="${esc(url || '')}" alt="" onerror="this.style.visibility='hidden'">`;
+
+async function api(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method || 'GET').toUpperCase())) headers['x-csrf-token'] = state.csrf;
+  const response = await fetch(url, { credentials: 'same-origin', ...options, headers });
+  const type = response.headers.get('content-type') || '';
+  const data = type.includes('application/json') ? await response.json() : await response.text();
+  if (!response.ok) throw new Error(data?.error || (typeof data === 'string' ? data : `요청 실패 (${response.status})`));
+  return data;
+}
+function toast(message, kind = 'ok') {
+  const node = document.createElement('div');
+  node.className = `toast ${kind === 'error' ? 'error' : ''}`;
+  node.textContent = message;
+  $('#toastRegion').append(node);
+  setTimeout(() => node.remove(), 3800);
+}
+function setPage(page) {
+  state.page = page;
+  $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
+  $$('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === page && (el.classList.contains('nav-link') || el.classList.contains('side-link'))));
+  if (page === 'live') loadLives();
+  if (page === 'moments') loadVideos('momentGrid');
+  if (page === 'creators') loadCreators();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function stopModalResources() {
+  if (window.__lanternUploadCleanup) { window.__lanternUploadCleanup(); window.__lanternUploadCleanup = null; }
+  if (window.__lanternLiveCleanup) { const cleanup = window.__lanternLiveCleanup; window.__lanternLiveCleanup = null; cleanup(); }
+  if (liveChatTimer) { clearInterval(liveChatTimer); liveChatTimer = null; }
+  if (currentLiveHls) { currentLiveHls.destroy(); currentLiveHls = null; }
+}
+function showModal(html) {
+  stopModalResources();
+  $('#modalContent').innerHTML = html;
+  $('#modalBackdrop').classList.remove('hidden');
+}
+function closeModal() {
+  stopModalResources();
+  $('#modalBackdrop').classList.add('hidden');
+  $('#modalContent').innerHTML = '';
+}
+function showRobloxSetup() {
+  const redirectUri = state.robloxRedirectUri || `${location.origin}/auth/roblox/callback`;
+  showModal(`<div class="eyebrow">ONE-TIME ROBLOX SETUP</div><h2>Roblox 연결 준비</h2>
+    <p class="modal-sub">이 부분은 LANTERN 코드 오류가 아니에요. Roblox가 앱마다 Client ID를 발급하므로, 앱 소유자가 Creator Hub에서 한 번 등록해야 해요. 제가 사용자 계정에 대신 로그인하거나 ID를 발급받을 수는 없습니다.</p>
+    <ol class="setup-steps"><li>Roblox Creator Hub에서 <strong>OAuth 2.0 Apps</strong>를 열고 <strong>Create App</strong>을 누르세요.</li><li>계정 연결 목적의 앱으로 등록하고 <strong>openid</strong>, <strong>profile</strong> 권한을 선택하세요.</li><li>아래 Redirect URL을 그대로 등록하세요.</li><li>발급된 <strong>Client ID</strong>만 호스팅 환경 변수 <code>ROBLOX_CLIENT_ID</code>에 넣으면 됩니다. 이 앱은 PKCE를 사용하므로 공개 클라이언트에서는 Client Secret이 필수가 아닙니다.</li></ol>
+    <div class="setup-redirect"><code id="oauthRedirectValue">${esc(redirectUri)}</code><button class="btn btn-outline" id="copyOauthRedirect">URL 복사</button></div>
+    <p class="modal-sub">Client Secret을 발급받았더라도 공개 채팅이나 GitHub에 올리지 마세요. 서버 환경 변수에만 저장하세요.</p>
+    <div class="modal-actions"><a class="btn btn-primary" href="https://create.roblox.com/dashboard/credentials?activeTab=OAuthTab" target="_blank" rel="noreferrer">Creator Hub 열기 ↗</a><button class="btn btn-outline" id="modalCancel">닫기</button></div>`);
+  $('#copyOauthRedirect')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(redirectUri); toast('Redirect URL을 복사했어요.'); }
+    catch { toast('URL 복사에 실패했어요. 주소를 직접 선택해 복사해 주세요.', 'error'); }
+  });
+  $('#modalCancel')?.addEventListener('click', closeModal);
+}
+function requireLogin(message = '이 기능을 사용하려면 Roblox 계정으로 로그인하세요.') {
+  if (state.user) return true;
+  showModal(`<div class="eyebrow">ROBLOX ACCOUNT</div><h2>Roblox 계정 연결</h2><p class="modal-sub">${esc(message)}</p><p class="modal-sub">로그인은 Roblox OAuth 공식 인증 화면에서 진행되며, 비밀번호나 보안 쿠키를 LANTERN에 입력하지 않습니다.</p><div class="modal-actions"><button class="btn btn-primary" id="modalLogin">Roblox 로그인 ↗</button><button class="btn btn-outline" id="modalCancel">닫기</button></div>`);
+  $('#modalLogin').addEventListener('click', () => { if (!state.robloxConfigured) showRobloxSetup(); else window.location.href = '/auth/roblox'; });
+  $('#modalCancel').addEventListener('click', closeModal);
+  return false;
+}
+function updateHeader() {
+  $('#loginBtn').classList.toggle('hidden', Boolean(state.user));
+  $('#userMenu').classList.toggle('hidden', !state.user);
+  $('#adminLink').classList.toggle('hidden', !state.isAdmin);
+  if (state.user) {
+    $('#userDisplayName').textContent = state.user.displayName;
+    if (state.user.avatarUrl) $('#userAvatar').src = state.user.avatarUrl;
+    else $('#userAvatar').removeAttribute('src');
+  }
+}
+
+function liveCard(item) {
+  const creatorName = item.creator.displayName || item.creator.username || 'Roblox Creator';
+  const initials = esc((creatorName.trim()[0] || 'L').toUpperCase());
+  const modeLabel = item.transport === 'webrtc' ? '웹 라이브' : 'OBS 라이브';
+  const viewerLabel = item.transport === 'webrtc' ? `${Number(item.viewerCount || 0).toLocaleString()}명 시청 중` : '실시간 방송';
+  return `<article class="video-card live-video-card" data-open-live="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 라이브 시청">
+    <div class="video-thumb live-thumb">
+      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">LANTERN LIVE</span><strong>${esc(creatorName)}</strong><small>${esc(modeLabel)}</small></div></div>
+      <span class="video-badge live-badge"><i></i> LIVE</span><span class="video-duration">${esc(viewerLabel)}</span>
+    </div>
+    <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">${esc(modeLabel)} · ${esc(viewerLabel)}</p></div></div>
+  </article>`;
+}
+function momentCard(item) {
+  const sourceLabel = item.source === 'obs_recording' ? 'OBS' : item.source === 'roblox_capture' ? 'ROBLOX' : 'VIDEO';
+  const creatorName = item.creator.displayName || item.creator.username || 'LANTERN Creator';
+  const initials = esc((creatorName.trim()[0] || 'L').toUpperCase());
+  const media = item.mediaUrl ? `<video class="moment-media" src="${esc(item.mediaUrl)}" muted playsinline preload="metadata"></video>` : '';
+  return `<article class="video-card moment-card" data-open-video="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 영상 보기">
+    <div class="video-thumb moment-thumb">${media}<div class="thumb-fallback"><span class="thumb-fallback-mark">▶</span><span>${esc(sourceLabel)}</span></div><span class="video-duration">MOMENTS</span><span class="play-hover">▶</span><span class="moment-source">${sourceLabel}</span></div>
+    <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">좋아요 ${Number(item.likes || 0).toLocaleString()}개</p></div></div>
+  </article>`;
+}
+async function loadLives() {
+  try {
+    const data = await api('/api/live'); state.lives = data.items || [];
+    $('#liveGrid').innerHTML = state.lives.length ? state.lives.map(liveCard).join('') : '<div class="empty-state">아직 진행 중인 방송이 없어요. 첫 방송을 시작해 보세요.</div>';
+    $('#homeLiveGrid').innerHTML = state.lives.slice(0, 3).length ? state.lives.slice(0, 3).map(liveCard).join('') : '<div class="empty-state">현재 라이브가 없습니다. 가장 먼저 방송을 시작해 보세요.</div>';
+    $('#statLive').textContent = String(state.lives.length).padStart(2, '0');
+    if ($('#liveCountLabel')) $('#liveCountLabel').textContent = `${state.lives.length.toLocaleString()}개 방송`; 
+  } catch (err) { toast(err.message, 'error'); }
+}
+async function loadVideos(target = 'homeMomentGrid') {
+  try {
+    const data = await api('/api/videos'); state.videos = data.items || [];
+    const html = state.videos.length ? state.videos.map(momentCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
+    $('#homeMomentGrid').innerHTML = html;
+    if ($('#momentGrid')) $('#momentGrid').innerHTML = html;
+    $('#statVideos').textContent = String(state.videos.length).padStart(2, '0');
+  } catch (err) { toast(err.message, 'error'); }
+}
+async function loadCreators(query = '') {
+  try {
+    const data = await api(`/api/creators${query ? `?q=${encodeURIComponent(query)}` : ''}`);
+    state.creators = data.items || [];
+    $('#creatorGrid').innerHTML = state.creators.length ? state.creators.map(c => `<article class="creator-card">
+      <div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div>
+      <div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div>
+      <button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>
+      <a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a>
+    </article>`).join('') : '<div class="empty-state">등록된 크리에이터가 없습니다. Roblox 계정으로 로그인하면 채널이 생성됩니다.</div>';
+  } catch (err) { toast(err.message, 'error'); }
+}
+async function openProfile(id) {
+  try {
+    const data = await api(`/api/creators/${encodeURIComponent(id)}`);
+    const c = data.creator;
+    setPage('profile');
+    $('#profileContent').innerHTML = `<div class="profile-cover"></div>
+      <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
+        <div class="profile-actions"><a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a>${state.placeId ? `<a class="btn btn-primary" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
+      <div class="profile-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
+      <div class="section-heading"><div><div class="eyebrow">CHANNEL CONTENT</div><h2>Moments</h2></div></div>
+      <div class="moment-grid">${data.videos.length ? data.videos.map(v => momentCard({ ...v, mediaUrl: `/media/${encodeURIComponent(v.id)}`, creator: c, likes: 0 })).join('') : '<div class="empty-state">아직 공개된 영상이 없습니다.</div>'}</div>
+      <p class="moderation-note">Roblox 팔로우는 위 버튼을 눌러 Roblox 공식 프로필에서 직접 완료해야 합니다.</p>`;
+  } catch (err) { toast(err.message, 'error'); setPage('creators'); }
+}
+
+function openLive(item) {
+  if (item.transport === 'webrtc' && !state.user) return requireLogin('사이트에서 진행하는 라이브를 시청하려면 Roblox 로그인하세요.');
+  if (item.transport === 'webrtc' && state.user && String(item.creator.userId) === String(state.user.userId)) {
+    return showStudio();
+  }
+  const isSiteLive = item.transport === 'webrtc';
+  showModal(`<div class="eyebrow">LIVE BROADCAST</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
+    <video id="livePlayer" class="video-player" controls autoplay playsinline></video>
+    ${isSiteLive ? '<div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>' : ''}
+    <div class="modal-actions"><a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
+    <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
+    <p class="moderation-note">${isSiteLive ? '영상과 음성은 WebRTC로 방송자 기기에서 시청자 기기로 직접 전송됩니다. 네트워크에 따라 연결이 제한될 수 있습니다.' : '방송이 아직 연결되지 않았거나 HLS 플레이어에 표시되기까지 수 초가 걸릴 수 있습니다.'}</p>`);
+  const video = $('#livePlayer');
+  if (isSiteLive) {
+    openSiteLiveViewer(item).catch(err => {
+      const status = $('#siteViewerStatus');
+      if (status) status.textContent = err.message;
+    });
+  } else if (window.Hls && Hls.isSupported()) {
+    currentLiveHls = new Hls({ enableWorker: true, lowLatencyMode: false });
+    currentLiveHls.loadSource(item.hlsUrl); currentLiveHls.attachMedia(video);
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) video.src = item.hlsUrl;
+  $('#reportLive').addEventListener('click', () => reportTarget('live', item.id));
+  loadLiveMessages(item.id);
+  liveChatTimer = setInterval(() => { if (!$('#modalBackdrop').classList.contains('hidden') && $('#liveChatMessages')) loadLiveMessages(item.id); }, 3000);
+  $('#liveChatForm').addEventListener('submit', async event => { event.preventDefault(); if (!requireLogin('실시간 채팅을 사용하려면 로그인하세요.')) return; const body = new FormData(event.currentTarget).get('body'); try { await api(`/api/live/${encodeURIComponent(item.id)}/messages`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); loadLiveMessages(item.id); } catch (err) { toast(err.message, 'error'); } });
+}
+
+async function openSiteLiveViewer(item) {
+  const liveId = item.id;
+  const status = $('#siteViewerStatus');
+  let peer = null;
+  let pollTimer = null;
+  let heartbeatTimer = null;
+  let signalCursor = 0;
+  let leaving = false;
+  let offerSent = false;
+  const pendingLocalCandidates = [];
+  const pendingRemoteCandidates = [];
+  const setStatus = text => { if (status) status.textContent = text; };
+  const signal = payload => api(`/api/live/${encodeURIComponent(liveId)}/signals`, { method: 'POST', body: JSON.stringify({ targetUserId: item.creator.userId, payload }) });
+  const flushLocalCandidates = async () => {
+    while (pendingLocalCandidates.length) await signal({ type: 'candidate', candidate: pendingLocalCandidates.shift() });
+  };
+  const cleanup = () => {
+    if (leaving) return;
+    leaving = true;
+    if (pollTimer) clearInterval(pollTimer);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (peer) peer.close();
+    void api(`/api/live/${encodeURIComponent(liveId)}/leave`, { method: 'POST', body: '{}' }).catch(() => {});
+  };
+  window.__lanternLiveCleanup = cleanup;
+
+  const joined = await api(`/api/live/${encodeURIComponent(liveId)}/join`, { method: 'POST', body: '{}' });
+  if (leaving) { await api(`/api/live/${encodeURIComponent(liveId)}/leave`, { method: 'POST', body: '{}' }).catch(() => {}); return; }
+  peer = new RTCPeerConnection({ iceServers: joined.iceServers });
+  peer.addTransceiver('video', { direction: 'recvonly' });
+  peer.addTransceiver('audio', { direction: 'recvonly' });
+  peer.ontrack = event => {
+    const player = $('#livePlayer');
+    if (!player) return;
+    if (event.streams && event.streams[0]) player.srcObject = event.streams[0];
+    else {
+      if (!player.srcObject) player.srcObject = new MediaStream();
+      player.srcObject.addTrack(event.track);
+    }
+    player.play().then(() => setStatus('방송에 연결됐어요.')).catch(() => setStatus('연결됐어요. 영상의 재생 버튼을 눌러주세요.'));
+  };
+  peer.onicecandidate = event => {
+    if (!event.candidate || leaving) return;
+    const candidate = event.candidate.toJSON ? event.candidate.toJSON() : event.candidate;
+    if (!offerSent) pendingLocalCandidates.push(candidate);
+    else void signal({ type: 'candidate', candidate }).catch(() => {});
+  };
+  peer.onconnectionstatechange = () => {
+    if (peer.connectionState === 'connected') setStatus(`방송 연결 완료 · 시청자 ${joined.viewerCount}명`);
+    else if (peer.connectionState === 'failed') setStatus('직접 연결에 실패했어요. 방송자와 시청자의 네트워크가 TURN 중계 서버를 필요로 할 수 있어요.');
+    else if (peer.connectionState === 'disconnected') setStatus('네트워크 재연결을 시도하고 있어요...');
+  };
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  await signal({ type: 'offer', sdp: peer.localDescription.sdp });
+  offerSent = true;
+  await flushLocalCandidates();
+
+  let pollBusy = false;
+  const poll = async () => {
+    if (pollBusy || leaving) return;
+    pollBusy = true;
+    try {
+      const data = await api(`/api/live/${encodeURIComponent(liveId)}/signals?after=${signalCursor}`);
+      for (const item of data.items || []) {
+        signalCursor = Math.max(signalCursor, Number(item.id) || 0);
+        const message = item.payload;
+        if (message.type === 'answer' && !peer.currentRemoteDescription) {
+          await peer.setRemoteDescription(message);
+          while (pendingRemoteCandidates.length) await peer.addIceCandidate(pendingRemoteCandidates.shift());
+        } else if (message.type === 'candidate') {
+          if (peer.remoteDescription) await peer.addIceCandidate(message.candidate);
+          else pendingRemoteCandidates.push(message.candidate);
+        }
+      }
+    } catch (err) {
+      if (!leaving && status) setStatus(err.message || '방송 신호를 기다리고 있어요...');
+    } finally { pollBusy = false; }
+  };
+  pollTimer = setInterval(poll, 1000);
+  heartbeatTimer = setInterval(() => api(`/api/live/${encodeURIComponent(liveId)}/heartbeat`, { method: 'POST', body: '{}' }).catch(() => {}), 12_000);
+  await poll();
+}
+
+function openSiteBroadcastStudio(live) {
+  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>사이트에서 바로 방송</h2>
+    <p class="modal-sub">OBS 없이 이 웹사이트에서 카메라·마이크 또는 PC 화면을 공유할 수 있어요. 방송 권한 요청은 아래 버튼을 누른 뒤 나타납니다.</p>
+    <video id="siteHostPreview" class="video-player" autoplay muted playsinline></video>
+    <div id="siteHostStatus" class="live-status">방송 방이 만들어졌어요. 카메라 방송 또는 화면 방송을 선택하세요.</div>
+    <div class="stream-details"><strong>방송 정보</strong><p class="moderation-note">${esc(live.title)} · 최대 동시 시청 ${Number(live.maxViewers || state.maxLiveViewers)}명</p><p class="moderation-note">사이트 방송은 방송자의 인터넷 업로드 속도를 사용해 시청자에게 직접 전송합니다. 안정적인 업로드 속도와 유선 네트워크를 권장합니다.</p></div>
+    <div class="site-live-controls"><button class="btn btn-primary" id="startCameraLive">카메라 + 마이크 방송</button><button class="btn btn-outline" id="startScreenLive">화면 + 마이크 방송</button></div>
+    <div class="modal-actions"><button class="btn btn-outline" id="endSiteLive">방송 종료</button></div>
+    <p class="moderation-note">화면 공유는 HTTPS 또는 localhost에서만 사용할 수 있습니다. 브라우저 탭을 닫거나 화면 공유를 중지하면 방송이 종료됩니다.</p>`);
+
+  const peers = new Map();
+  const pendingRemoteByViewer = new Map();
+  let localStream = null;
+  let screenStream = null;
+  let micStream = null;
+  let audioContext = null;
+  let pollTimer = null;
+  let heartbeatTimer = null;
+  let signalCursor = 0;
+  let pollBusy = false;
+  let closed = false;
+  let started = false;
+  let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const maxViewers = Number(live.maxViewers || state.maxLiveViewers || 3);
+  const setStatus = text => { const node = $('#siteHostStatus'); if (node) node.textContent = text; };
+  const sendSignal = (targetUserId, payload) => api(`/api/live/${encodeURIComponent(live.id)}/signals`, { method: 'POST', body: JSON.stringify({ targetUserId, payload }) });
+  const stopMedia = () => {
+    if (localStream) localStream.getTracks().forEach(track => track.stop());
+    if (screenStream) screenStream.getTracks().forEach(track => track.stop());
+    if (micStream) micStream.getTracks().forEach(track => track.stop());
+    if (audioContext) { void audioContext.close().catch(() => {}); audioContext = null; }
+    localStream = null; screenStream = null; micStream = null;
+    const preview = $('#siteHostPreview');
+    if (preview) preview.srcObject = null;
+  };
+  const stopPeers = () => {
+    for (const entry of peers.values()) entry.pc.close();
+    peers.clear(); pendingRemoteByViewer.clear();
+  };
+  const stopResources = () => {
+    if (pollTimer) clearInterval(pollTimer);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    stopPeers(); stopMedia();
+  };
+  const stopServerSession = async () => {
+    if (closed) return;
+    closed = true; stopResources();
+    try { await api(`/api/live/${encodeURIComponent(live.id)}/end`, { method: 'POST', body: '{}' }); } catch {}
+    await loadLives();
+  };
+  window.__lanternLiveCleanup = () => { void stopServerSession(); };
+
+  async function sendLocalIce(viewerId, entry) {
+    while (entry.pendingLocal.length && !closed) {
+      const candidate = entry.pendingLocal.shift();
+      await sendSignal(viewerId, { type: 'candidate', candidate });
+    }
+  }
+  async function receiveOffer(fromUserId, message) {
+    if (!localStream || closed) return;
+    const old = peers.get(fromUserId);
+    if (old) { old.pc.onconnectionstatechange = null; old.pc.close(); peers.delete(fromUserId); }
+    const pc = new RTCPeerConnection({ iceServers });
+    const entry = { pc, pendingLocal: [], pendingRemote: [], answerSent: false };
+    peers.set(fromUserId, entry);
+    localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+    pc.onicecandidate = event => {
+      if (!event.candidate || closed) return;
+      const candidate = event.candidate.toJSON ? event.candidate.toJSON() : event.candidate;
+      if (!entry.answerSent) entry.pendingLocal.push(candidate);
+      else void sendSignal(fromUserId, { type: 'candidate', candidate }).catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      const connected = [...peers.values()].filter(value => value.pc.connectionState === 'connected').length;
+      setStatus(`사이트 방송 송출 중 · 연결된 시청자 ${connected}/${maxViewers}명`);
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        peers.delete(fromUserId);
+      }
+    };
+    await pc.setRemoteDescription(message);
+    const pendingRemote = pendingRemoteByViewer.get(fromUserId) || [];
+    for (const candidate of pendingRemote) await pc.addIceCandidate(candidate);
+    pendingRemoteByViewer.delete(fromUserId);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await sendSignal(fromUserId, { type: 'answer', sdp: pc.localDescription.sdp });
+    entry.answerSent = true;
+    await sendLocalIce(fromUserId, entry);
+  }
+  async function pollSignals() {
+    if (pollBusy || closed || !started) return;
+    pollBusy = true;
+    try {
+      const data = await api(`/api/live/${encodeURIComponent(live.id)}/signals?after=${signalCursor}`);
+      for (const item of data.items || []) {
+        signalCursor = Math.max(signalCursor, Number(item.id) || 0);
+        if (item.payload.type === 'offer') {
+          await receiveOffer(String(item.fromUserId), item.payload);
+        } else if (item.payload.type === 'candidate') {
+          const viewerId = String(item.fromUserId);
+          const entry = peers.get(viewerId);
+          if (entry && entry.pc.remoteDescription) await entry.pc.addIceCandidate(item.payload.candidate);
+          else {
+            const pending = pendingRemoteByViewer.get(viewerId) || [];
+            pending.push(item.payload.candidate); pendingRemoteByViewer.set(viewerId, pending);
+          }
+        }
+      }
+      const connected = [...peers.values()].filter(value => value.pc.connectionState === 'connected').length;
+      setStatus(`사이트 방송 송출 중 · 연결된 시청자 ${connected}/${maxViewers}명`);
+    } catch (err) { if (!closed) setStatus(`연결 신호 확인 중: ${err.message}`); }
+    finally { pollBusy = false; }
+  }
+  async function beginCapture(mode) {
+    if (started || closed) return;
+    if (!window.isSecureContext || !navigator.mediaDevices) return toast('카메라·화면 방송은 HTTPS 웹사이트 또는 localhost에서만 사용할 수 있어요.', 'error');
+    const cameraButton = $('#startCameraLive'); const screenButton = $('#startScreenLive');
+    if (cameraButton) cameraButton.disabled = true; if (screenButton) screenButton.disabled = true;
+    try {
+      if (mode === 'screen') {
+        screenStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: true });
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+        const capturedAudio = [...screenStream.getAudioTracks(), ...micStream.getAudioTracks()];
+        let outgoingAudio = capturedAudio;
+        if (capturedAudio.length > 1) {
+          audioContext = new AudioContext();
+          const destination = audioContext.createMediaStreamDestination();
+          for (const track of capturedAudio) {
+            const source = audioContext.createMediaStreamSource(new MediaStream([track]));
+            source.connect(destination);
+          }
+          await audioContext.resume();
+          outgoingAudio = destination.stream.getAudioTracks();
+        }
+        localStream = new MediaStream([...screenStream.getVideoTracks(), ...outgoingAudio]);
+        const screenTrack = screenStream.getVideoTracks()[0];
+        screenTrack.addEventListener('ended', () => { if (!closed) { toast('화면 공유가 중지되어 방송을 종료합니다.'); void stopServerSession(); } }, { once: true });
+      } else {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: { echoCancellation: true, noiseSuppression: true } });
+      }
+      const preview = $('#siteHostPreview');
+      if (preview) preview.srcObject = localStream;
+      const startedLive = await api(`/api/live/${encodeURIComponent(live.id)}/start`, { method: 'POST', body: '{}' });
+      iceServers = startedLive.iceServers || iceServers;
+      started = true;
+      await api(`/api/live/${encodeURIComponent(live.id)}/heartbeat`, { method: 'POST', body: '{}' });
+      pollTimer = setInterval(pollSignals, 1000);
+      heartbeatTimer = setInterval(() => api(`/api/live/${encodeURIComponent(live.id)}/heartbeat`, { method: 'POST', body: '{}' }).catch(() => {}), 12_000);
+      setStatus('사이트 방송 송출 중 · 시청자 연결을 기다리는 중');
+      await pollSignals();
+      toast('LANTERN LIVE에서 방송을 시작했어요.');
+      await loadLives();
+    } catch (err) {
+      stopMedia();
+      if (cameraButton) cameraButton.disabled = false; if (screenButton) screenButton.disabled = false;
+      setStatus('방송을 시작하지 못했어요. 브라우저 권한과 장치를 확인한 뒤 다시 시도하세요.');
+      toast(err.message || '카메라 또는 마이크를 사용할 수 없습니다.', 'error');
+    }
+  }
+  $('#startCameraLive').addEventListener('click', () => beginCapture('camera'));
+  $('#startScreenLive').addEventListener('click', () => beginCapture('screen'));
+  $('#endSiteLive').addEventListener('click', async () => {
+    await stopServerSession();
+    window.__lanternLiveCleanup = null;
+    closeModal();
+    toast('사이트 방송을 종료했습니다.');
+  });
+}
+
+async function loadLiveMessages(liveId) {
+  try { const data = await api(`/api/live/${encodeURIComponent(liveId)}/messages`); const box = $('#liveChatMessages'); if (!box) return; const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24; box.innerHTML = data.items.length ? data.items.map(m => `<div class="chat-message"><strong>${esc(m.display_name)}</strong><span>${esc(m.body)}</span></div>`).join('') : '<p class="moderation-note">첫 메시지를 남겨보세요.</p>'; if (atBottom) box.scrollTop = box.scrollHeight; } catch (err) { const box = $('#liveChatMessages'); if (box) box.textContent = err.message; }
+}
+async function openVideo(item) {
+  showModal(`<div class="eyebrow">MOMENTS</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)}</p>
+    <video class="video-player" controls playsinline src="${esc(item.mediaUrl)}"></video>
+    <p class="modal-sub">${esc(item.description || '')}</p>
+    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">♡ 좋아요 · ${Number(item.likes || 0)}</button><button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
+    <div style="margin-top:20px"><label class="form-label">댓글</label><div id="commentList" class="comment-list">불러오는 중...</div>
+    <form id="commentForm"><input class="field" name="body" maxlength="500" placeholder="응원 댓글 남기기..." required><div style="margin-top:8px;text-align:right"><button class="btn btn-outline" type="submit">댓글 등록</button></div></form></div>`);
+  $('.modal')?.classList.add('video-watch-modal');
+  $('#likeVideo').addEventListener('click', async () => {
+    if (!requireLogin('좋아요를 누르려면 Roblox 로그인하세요.')) return;
+    try { const result = await api(`/api/videos/${encodeURIComponent(item.id)}/like`, { method: 'POST', body: '{}' }); $('#likeVideo').textContent = `${result.liked ? '♥' : '♡'} 좋아요 · ${result.likes}`; }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#openCreator').addEventListener('click', () => { closeModal(); openProfile(item.creator.userId); });
+  $('#reportVideo').addEventListener('click', () => reportTarget('video', item.id));
+  $('#commentForm').addEventListener('submit', async event => {
+    event.preventDefault(); if (!requireLogin('댓글을 작성하려면 Roblox 로그인하세요.')) return;
+    const body = new FormData(event.currentTarget).get('body');
+    try { await api(`/api/videos/${encodeURIComponent(item.id)}/comments`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); loadComments(item.id); toast('댓글이 등록되었습니다.'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  loadComments(item.id);
+}
+async function loadComments(id) {
+  try {
+    const data = await api(`/api/videos/${encodeURIComponent(id)}/comments`);
+    $('#commentList').innerHTML = data.items.length ? data.items.map(c => `<div style="padding:9px 0;border-bottom:1px solid var(--line);font-size:11px"><strong>${esc(c.display_name)}</strong><p style="color:#9da1b2;margin:5px 0 0">${esc(c.body)}</p></div>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
+  } catch (err) { $('#commentList').textContent = err.message; }
+}
+function reportTarget(type, id) {
+  if (!requireLogin('신고 기능을 사용하려면 Roblox 로그인하세요.')) return;
+  showModal(`<div class="eyebrow">SAFETY CENTER</div><h2>콘텐츠 신고</h2><p class="modal-sub">신고 내용은 운영진 검토를 위해 저장됩니다.</p>
+    <form id="reportForm"><input type="hidden" name="targetType" value="${esc(type)}"><input type="hidden" name="targetId" value="${esc(id)}">
+      <label class="form-label">신고 사유</label><select class="field" name="reason" required><option value="">선택하세요</option><option>괴롭힘 또는 혐오 표현</option><option>개인정보 노출</option><option>성적 콘텐츠</option><option>폭력 또는 위험한 행동</option><option>스팸 또는 사기</option><option>저작권 침해</option><option>기타</option></select>
+      <label class="form-label">상세 내용 (선택)</label><textarea class="field" name="details" maxlength="500"></textarea>
+      <div class="modal-actions"><button class="btn btn-primary" type="submit">신고 제출</button><button class="btn btn-outline" type="button" id="cancelReport">취소</button></div></form>`);
+  $('#cancelReport').addEventListener('click', closeModal);
+  $('#reportForm').addEventListener('submit', async event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget)); try { await api('/api/reports', { method: 'POST', body: JSON.stringify(data) }); closeModal(); toast('신고가 접수되었습니다.'); } catch (err) { toast(err.message, 'error'); } });
+}
+
+async function showStudio() {
+  if (!requireLogin('방송 시작과 크리에이터 도구를 사용하려면 Roblox 계정으로 로그인하세요.')) return;
+  try {
+    const active = await api('/api/me/live');
+    if (active.live) {
+      if (active.live.transport === 'webrtc') {
+        showModal(`<div class="eyebrow">YOUR SITE LIVE</div><h2>진행 중인 사이트 방송</h2><p class="modal-sub">${esc(active.live.title)} · 브라우저 WebRTC 방송</p><p class="modal-sub">같은 계정으로 방송을 다시 연결하거나 현재 방송을 종료할 수 있어요.</p><div class="modal-actions"><button class="btn btn-primary" id="resumeSiteLive">방송 다시 연결</button><button class="btn btn-outline" id="endMyLive">방송 종료</button></div>`);
+        $('#resumeSiteLive').addEventListener('click', () => openSiteBroadcastStudio({ ...active.live, maxViewers: state.maxLiveViewers }));
+      } else {
+        showModal(`<div class="eyebrow">YOUR LIVE SESSION</div><h2>진행 중인 OBS 방송</h2><p class="modal-sub">${esc(active.live.title)} · 상태: ${esc(active.live.status)}</p><p class="modal-sub">OBS에서 방송을 중지한 뒤 아래 버튼으로 세션을 종료해 주세요.</p><div class="modal-actions"><button class="btn btn-primary" id="endMyLive">방송 종료</button><button class="btn btn-outline" id="closeMyLive">닫기</button></div>`);
+        $('#closeMyLive').addEventListener('click', closeModal);
+      }
+      $('#endMyLive').addEventListener('click', async () => {
+        try { await api(`/api/live/${encodeURIComponent(active.live.id)}/end`, { method: 'POST', body: '{}' }); closeModal(); await loadLives(); toast('방송 세션을 종료했습니다.'); }
+        catch (err) { toast(err.message, 'error'); }
+      });
+      return;
+    }
+  } catch (err) { toast(err.message, 'error'); return; }
+
+  showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">웹사이트에서 카메라·마이크 또는 PC 화면을 바로 방송하거나, OBS 외부 송출을 선택할 수 있습니다.</p>
+    <form id="liveForm"><label class="form-label">방송 제목</label><input class="field" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
+    <label class="form-label">방송 소개 (선택)</label><textarea class="field" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
+    <label class="form-label">방송 방식</label><select class="field" name="transport"><option value="webrtc">사이트에서 바로 방송 (카메라 / 화면 공유)</option><option value="rtmp">OBS 등 외부 방송 프로그램</option></select>
+    <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
+  $('#cancelStudio').addEventListener('click', closeModal);
+  $('#liveForm').addEventListener('submit', async event => {
+    event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
+    try {
+      const result = await api('/api/live', { method: 'POST', body: JSON.stringify(data) });
+      if (result.transport === 'webrtc') {
+        openSiteBroadcastStudio(result);
+        return;
+      }
+      showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 방송 연결 정보</h2><p class="modal-sub">아래 정보를 OBS의 설정 → 방송에 입력하세요. 스트림 키는 이 화면을 닫으면 다시 표시되지 않습니다.</p>
+        <div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="rtmpServerText">${esc(result.rtmpServer)}</code><button data-copy="rtmpServerText">복사</button></div>
+        <label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="streamKeyText">${esc(result.streamKey)}</code><button data-copy="streamKeyText">복사</button></div>
+        <label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(result.playbackUrl)}</code></div></div>
+        <ol class="steps"><li>OBS Studio → 설정 → 방송에서 서비스는 <strong>사용자 지정</strong>을 선택합니다.</li><li>서버와 스트림 키를 각각 입력합니다.</li><li>OBS에서 방송 시작을 누른 뒤 LANTERN LIVE 라이브 탭에서 확인합니다.</li></ol>
+        <p class="moderation-note">${esc(result.warning)} · 무료 웹 호스팅은 보통 RTMP 인입 포트를 제공하지 않습니다. OBS 방송은 RTMP 포트를 제공하는 별도 미디어 서버가 필요할 수 있습니다.</p>
+        <div class="modal-actions"><button class="btn btn-outline" id="finishSetup">정보 닫기</button><button class="btn btn-primary" id="endCreatedLive">방송 종료</button></div>`);
+      $$('[data-copy]').forEach(button => button.addEventListener('click', async () => { const text = $(`#${button.dataset.copy}`).textContent; await navigator.clipboard.writeText(text); toast('복사했습니다.'); }));
+      $('#finishSetup').addEventListener('click', () => { closeModal(); loadLives(); setPage('live'); });
+      $('#endCreatedLive').addEventListener('click', async () => {
+        try { await api(`/api/live/${encodeURIComponent(result.id)}/end`, { method: 'POST', body: '{}' }); closeModal(); await loadLives(); toast('방송 세션을 종료했습니다.'); }
+        catch (err) { toast(err.message, 'error'); }
+      });
+    } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+function showUpload() {
+  if (!requireLogin('영상을 업로드하려면 Roblox 로그인하세요.')) return;
+  const maxMb = Math.round(state.maxUploadBytes / 1024 / 1024);
+  showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>영상 업로드 & 편집</h2>
+    <p class="modal-sub">Roblox 촬영본, OBS 녹화 파일, 다른 편집 프로그램의 영상을 올릴 수 있어요. 업로드 전 브라우저에서 자르기와 화면 비율, 속도, 음소거, 텍스트를 편집할 수 있습니다.</p>
+    <form id="uploadForm" class="upload-editor-form">
+      <label class="form-label">영상 제목</label><input class="field" name="title" maxlength="100" required placeholder="영상 제목을 입력하세요.">
+      <label class="form-label">설명</label><textarea class="field" name="description" maxlength="700" placeholder="이 순간을 소개해 주세요."></textarea>
+      <label class="form-label">영상 출처</label>
+      <select class="field" name="source" id="uploadSource"><option value="obs_recording">OBS 녹화</option><option value="roblox_capture">Roblox 촬영</option><option value="other">다른 영상 프로그램</option></select>
+      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB</label>
+      <div class="dropzone upload-dropzone"><strong>MP4 · WebM · MOV · MKV · FLV · TS · AVI</strong><span>OBS 녹화 파일을 선택하거나 여기에 준비하세요.</span><input type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,.mkv,.flv,.ts,.avi,.mpeg,.mpg,video/*" required></div>
+      <div id="fileInfo" class="file-info hidden"></div>
+      <section id="videoEditor" class="video-editor hidden">
+        <div class="editor-heading"><div><div class="eyebrow">IN-BROWSER VIDEO EDITOR</div><h3>영상 편집기</h3></div><span class="editor-local-badge">기기에서 편집</span></div>
+        <video id="editorPreview" class="editor-preview" controls playsinline preload="metadata"></video>
+        <div class="editor-section-title">구간 자르기</div>
+        <div class="editor-time-grid">
+          <label>시작 시간 (초)<input class="field" type="number" id="trimStart" min="0" step="0.1" value="0"></label>
+          <label>종료 시간 (초)<input class="field" type="number" id="trimEnd" min="0" step="0.1" value="0"></label>
+          <span id="editorDuration" class="editor-duration">영상 길이 확인 중</span>
+        </div>
+        <div class="editor-range-row"><label for="trimStartRange">시작</label><input type="range" id="trimStartRange" min="0" max="1" step="0.1" value="0"></div>
+        <div class="editor-range-row"><label for="trimEndRange">끝</label><input type="range" id="trimEndRange" min="0" max="1" step="0.1" value="1"></div>
+        <div class="editor-section-title">화면 및 재생</div>
+        <div class="editor-options-grid">
+          <label>화면 비율<select class="field" id="editorAspect"><option value="original">원본 비율</option><option value="16:9">16:9 가로</option><option value="9:16">9:16 세로</option><option value="1:1">1:1 정사각형</option></select></label>
+          <label>재생 속도<select class="field" id="editorSpeed"><option value="0.5">0.5배</option><option value="0.75">0.75배</option><option value="1" selected>1배</option><option value="1.25">1.25배</option><option value="1.5">1.5배</option><option value="2">2배</option></select></label>
+        </div>
+        <label class="editor-check"><input type="checkbox" id="editorMute"> 원본 오디오 음소거</label>
+        <label class="form-label" for="editorOverlay">영상에 넣을 텍스트 (선택)</label><input class="field" id="editorOverlay" maxlength="64" placeholder="예: LANTERN 최고의 순간!">
+        <div class="editor-export-row"><button type="button" class="btn btn-outline" id="previewTrim">구간 미리보기</button><button type="button" class="btn btn-primary" id="exportEdited">편집본 만들기</button></div>
+        <div id="editorProgressWrap" class="editor-progress-wrap hidden"><div class="editor-progress-track"><span id="editorProgressBar"></span></div><span id="editorProgressText">편집 준비 중...</span></div>
+        <div id="editorResult" class="editor-result hidden"><strong>편집본이 준비됐어요.</strong><video id="editorOutputPreview" controls playsinline></video><a id="editorDownload" class="text-link" download="lantern-edited.webm">편집본 다운로드</a><button type="button" class="text-btn" id="discardEdit">편집본 삭제하고 다시 편집</button></div>
+        <p class="moderation-note">편집은 이 브라우저에서 처리돼요. 원본 파일은 편집 버튼을 누르지 않으면 그대로 업로드할 수 있습니다. 대용량 영상은 PC 성능과 브라우저에 따라 시간이 걸릴 수 있어요.</p>
+      </section>
+      <div class="editor-upload-progress hidden" id="uploadProgressWrap"><div class="editor-progress-track"><span id="uploadProgressBar"></span></div><span id="uploadProgressText">업로드 준비 중...</span></div>
+      <p class="moderation-note">본인이 권리를 가진 영상만 업로드하세요. 저작권이 있는 음악·타인의 개인정보가 포함된 영상은 게시 전에 확인해 주세요. 업로드 영상은 검토 후 공개됩니다.</p>
+      <div class="modal-actions"><button class="btn btn-primary" id="submitUpload" type="submit">영상 업로드</button><button class="btn btn-outline" type="button" id="cancelUpload">취소</button></div>
+    </form>`);
+
+  const form = $('#uploadForm');
+  const fileInput = $('#uploadFile');
+  const editor = $('#videoEditor');
+  const preview = $('#editorPreview');
+  let originalFile = null;
+  let sourceUrl = null;
+  let editedBlob = null;
+  let editedUrl = null;
+  let editorDuration = 0;
+  let isExporting = false;
+  let exportFrame = 0;
+  let activeRecorder = null;
+  let activeOutputStream = null;
+
+  const cleanup = () => {
+    if (exportFrame) cancelAnimationFrame(exportFrame);
+    if (activeRecorder && activeRecorder.state === 'recording') {
+      activeRecorder.onstop = null; activeRecorder.ondataavailable = null;
+      try { activeRecorder.stop(); } catch {}
+    }
+    if (activeOutputStream) activeOutputStream.getTracks().forEach(track => track.stop());
+    activeRecorder = null; activeOutputStream = null;
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    if (editedUrl) URL.revokeObjectURL(editedUrl);
+    if (preview) { preview.pause(); preview.removeAttribute('src'); preview.load(); }
+  };
+  window.__lanternUploadCleanup = cleanup;
+
+  const setProgress = (percent, text) => {
+    $('#editorProgressWrap').classList.remove('hidden');
+    $('#editorProgressBar').style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    $('#editorProgressText').textContent = text;
+  };
+  const clearEdited = () => {
+    editedBlob = null;
+    $('#editorProgressWrap').classList.add('hidden');
+    if (editedUrl) URL.revokeObjectURL(editedUrl);
+    editedUrl = null;
+    $('#editorResult').classList.add('hidden');
+    $('#editorOutputPreview').removeAttribute('src');
+  };
+  const validEditorInput = file => {
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    return ['mp4', 'm4v', 'webm', 'mov'].includes(ext);
+  };
+  const updateTrimFromInputs = (changed) => {
+    let start = Math.max(0, Number($('#trimStart').value) || 0);
+    let end = Math.max(0, Number($('#trimEnd').value) || 0);
+    if (changed === 'start' && start >= end) end = Math.min(editorDuration, start + 0.1);
+    if (changed === 'end' && end <= start) start = Math.max(0, end - 0.1);
+    start = Math.min(start, editorDuration);
+    end = Math.min(Math.max(end, 0.1), editorDuration);
+    $('#trimStart').value = start.toFixed(1);
+    $('#trimEnd').value = end.toFixed(1);
+    $('#trimStartRange').value = String(start);
+    $('#trimEndRange').value = String(end);
+    clearEdited();
+  };
+
+  fileInput.addEventListener('change', () => {
+    clearEdited();
+    originalFile = fileInput.files?.[0] || null;
+    editorDuration = 0;
+    if (!originalFile) {
+      editor.classList.add('hidden'); $('#fileInfo').classList.add('hidden');
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl); sourceUrl = null;
+      preview.removeAttribute('src'); preview.load();
+      return;
+    }
+    if (originalFile.size > state.maxUploadBytes) {
+      toast(`파일이 업로드 제한(${maxMb} MB)을 초과했어요.`, 'error');
+      fileInput.value = ''; originalFile = null; editor.classList.add('hidden'); $('#fileInfo').classList.add('hidden');
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl); sourceUrl = null;
+      preview.removeAttribute('src'); preview.load();
+      return;
+    }
+    $('#fileInfo').classList.remove('hidden');
+    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB`;
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    sourceUrl = URL.createObjectURL(originalFile);
+    preview.src = sourceUrl;
+    editor.classList.remove('hidden');
+    if (!validEditorInput(originalFile)) {
+      $('#editorDuration').textContent = '이 포맷은 서버에서 MP4로 변환 후 게시됩니다.';
+      $('#exportEdited').disabled = true;
+      $('#previewTrim').disabled = true;
+      toast('MKV/FLV/TS/AVI는 업로드 후 서버에서 MP4로 변환됩니다. 편집하려면 OBS에서 MP4로 리먹스한 파일을 선택하세요.');
+    } else {
+      $('#exportEdited').disabled = false;
+      $('#previewTrim').disabled = false;
+      $('#editorDuration').textContent = '영상 길이 확인 중...';
+    }
+  });
+
+  preview.addEventListener('error', () => {
+    $('#editorDuration').textContent = '브라우저에서 미리보기할 수 없는 코덱입니다. OBS에서 MP4로 다시 다중화하거나 원본 파일 그대로 업로드하세요.';
+    $('#exportEdited').disabled = true;
+    $('#previewTrim').disabled = true;
+  });
+  preview.addEventListener('loadedmetadata', () => {
+    editorDuration = Number.isFinite(preview.duration) ? preview.duration : 0;
+    $('#trimStart').value = '0'; $('#trimEnd').value = editorDuration.toFixed(1);
+    $('#trimStart').max = editorDuration; $('#trimEnd').max = editorDuration;
+    $('#trimStartRange').max = editorDuration; $('#trimEndRange').max = editorDuration;
+    $('#trimEndRange').value = editorDuration;
+    $('#editorDuration').textContent = `전체 길이 ${editorDuration.toFixed(1)}초 · ${preview.videoWidth}×${preview.videoHeight}`;
+  });
+  $('#trimStart').addEventListener('change', () => updateTrimFromInputs('start'));
+  $('#trimEnd').addEventListener('change', () => updateTrimFromInputs('end'));
+  $('#trimStartRange').addEventListener('input', event => { $('#trimStart').value = event.target.value; updateTrimFromInputs('start'); });
+  $('#trimEndRange').addEventListener('input', event => { $('#trimEnd').value = event.target.value; updateTrimFromInputs('end'); });
+  ['editorAspect', 'editorSpeed', 'editorMute', 'editorOverlay'].forEach(id => {
+    $(`#${id}`).addEventListener('change', clearEdited);
+    $(`#${id}`).addEventListener('input', clearEdited);
+  });
+
+  $('#previewTrim').addEventListener('click', async () => {
+    if (!editorDuration) return toast('이 영상은 브라우저 미리보기를 지원하지 않아요.', 'error');
+    const start = Math.max(0, Number($('#trimStart').value) || 0);
+    const end = Math.min(editorDuration, Number($('#trimEnd').value) || editorDuration);
+    preview.currentTime = start;
+    preview.playbackRate = Number($('#editorSpeed').value);
+    try { await preview.play(); } catch (err) { toast('미리보기를 재생할 수 없습니다.', 'error'); return; }
+    const stopPreview = () => { if (preview.currentTime >= end) { preview.pause(); preview.removeEventListener('timeupdate', stopPreview); } };
+    preview.addEventListener('timeupdate', stopPreview);
+  });
+
+  $('#exportEdited').addEventListener('click', async () => {
+    if (isExporting || !originalFile || !editorDuration) return;
+    if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
+      return toast('이 브라우저는 영상 내보내기를 지원하지 않습니다. 최신 Chrome 또는 Edge를 사용하세요.', 'error');
+    }
+    const start = Math.max(0, Number($('#trimStart').value) || 0);
+    const end = Math.min(editorDuration, Number($('#trimEnd').value) || editorDuration);
+    if (end - start < 0.2) return toast('편집 구간은 0.2초보다 길어야 해요.', 'error');
+
+    isExporting = true;
+    $('#exportEdited').disabled = true;
+    $('#previewTrim').disabled = true;
+    clearEdited();
+    setProgress(0, '편집 렌더링을 준비하고 있어요...');
+    const canvas = document.createElement('canvas');
+    const sourceWidth = preview.videoWidth || 1280;
+    const sourceHeight = preview.videoHeight || 720;
+    const aspect = $('#editorAspect').value;
+    if (aspect === '16:9') { canvas.width = 1280; canvas.height = 720; }
+    else if (aspect === '9:16') { canvas.width = 720; canvas.height = 1280; }
+    else if (aspect === '1:1') { canvas.width = 1080; canvas.height = 1080; }
+    else {
+      const scale = Math.min(1, 1280 / Math.max(sourceWidth, sourceHeight));
+      canvas.width = Math.max(2, Math.round(sourceWidth * scale / 2) * 2);
+      canvas.height = Math.max(2, Math.round(sourceHeight * scale / 2) * 2);
+    }
+    const context = canvas.getContext('2d');
+    const drawFrame = () => {
+      context.fillStyle = '#080910'; context.fillRect(0, 0, canvas.width, canvas.height);
+      const scale = Math.max(canvas.width / sourceWidth, canvas.height / sourceHeight);
+      const drawWidth = sourceWidth * scale; const drawHeight = sourceHeight * scale;
+      context.drawImage(preview, (canvas.width - drawWidth) / 2, (canvas.height - drawHeight) / 2, drawWidth, drawHeight);
+      const overlay = $('#editorOverlay').value.trim();
+      if (overlay) {
+        const fontSize = Math.max(26, Math.round(canvas.width * 0.035));
+        context.font = `700 ${fontSize}px Arial, sans-serif`;
+        context.textAlign = 'center'; context.textBaseline = 'middle';
+        const text = overlay.slice(0, 64); const metrics = context.measureText(text);
+        const boxWidth = Math.min(canvas.width - 48, metrics.width + 48); const boxHeight = fontSize + 30;
+        context.fillStyle = 'rgba(0,0,0,.62)';
+        context.fillRect((canvas.width - boxWidth) / 2, canvas.height - boxHeight - 30, boxWidth, boxHeight);
+        context.fillStyle = '#ffffff';
+        context.fillText(text, canvas.width / 2, canvas.height - boxHeight / 2 - 30, boxWidth - 24);
+      }
+    };
+    const canvasStream = canvas.captureStream(30);
+    const tracks = [...canvasStream.getVideoTracks()];
+    let sourceStream = null;
+    try {
+      const capture = preview.captureStream || preview.mozCaptureStream;
+      if (capture && !$('#editorMute').checked) {
+        sourceStream = capture.call(preview);
+        const audioTracks = sourceStream.getAudioTracks();
+        tracks.push(...audioTracks);
+        if (!audioTracks.length) toast('이 브라우저에서 오디오 캡처가 지원되지 않아 편집본이 무음으로 저장될 수 있어요.', 'error');
+      } else if (!$('#editorMute').checked) {
+        toast('이 브라우저는 원본 오디오 캡처를 지원하지 않아 편집본이 무음으로 저장될 수 있어요.', 'error');
+      }
+    } catch { toast('오디오 캡처를 시작하지 못해 영상만 내보냅니다.', 'error'); }
+    const outputStream = new MediaStream(tracks);
+    activeOutputStream = outputStream;
+    const mimeTypes = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mimeType = mimeTypes.find(type => MediaRecorder.isTypeSupported(type)) || '';
+    let recorder;
+    try { recorder = new MediaRecorder(outputStream, mimeType ? { mimeType } : undefined); }
+    catch (err) {
+      outputStream.getTracks().forEach(track => track.stop());
+      isExporting = false; $('#exportEdited').disabled = false; $('#previewTrim').disabled = false;
+      return toast('이 브라우저에서 지원하는 편집 출력 코덱을 찾지 못했어요.', 'error');
+    }
+    activeRecorder = recorder;
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data && event.data.size) chunks.push(event.data); };
+    recorder.onerror = () => { toast('영상 렌더링 중 오류가 발생했어요.', 'error'); };
+    const finish = () => {
+      outputStream.getTracks().forEach(track => track.stop());
+      activeOutputStream = null; activeRecorder = null;
+      if (sourceStream) sourceStream.getTracks().forEach(track => track.stop());
+      preview.pause(); preview.playbackRate = 1; preview.muted = true;
+      isExporting = false; $('#exportEdited').disabled = false; $('#previewTrim').disabled = false;
+      if (!chunks.length) return toast('편집 파일을 생성하지 못했어요. 다시 시도해 주세요.', 'error');
+      editedBlob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+      editedUrl = URL.createObjectURL(editedBlob);
+      $('#editorOutputPreview').src = editedUrl;
+      $('#editorDownload').href = editedUrl;
+      $('#editorResult').classList.remove('hidden');
+      setProgress(100, `편집본 완성 · ${(editedBlob.size / 1024 / 1024).toFixed(1)} MB`);
+      toast('편집본을 만들었어요. 업로드 버튼을 누르면 이 편집본이 게시 대기열로 전송됩니다.');
+    };
+    recorder.onstop = finish;
+    preview.pause(); preview.currentTime = start; preview.playbackRate = Number($('#editorSpeed').value);
+    preview.muted = Boolean($('#editorMute').checked);
+    const waitForSeek = () => new Promise(resolve => {
+      if (!preview.seeking && preview.readyState >= 2) return resolve();
+      preview.addEventListener('seeked', resolve, { once: true });
+    });
+    try {
+      await waitForSeek();
+      drawFrame();
+      recorder.start(500);
+      await preview.play();
+      const startedAt = performance.now();
+      const render = () => {
+        drawFrame();
+        const progress = Math.min(99, ((preview.currentTime - start) / (end - start)) * 100);
+        setProgress(progress, `편집 렌더링 중... ${Math.round(progress)}%`);
+        if (preview.currentTime >= end || preview.ended) {
+          preview.pause();
+          if (recorder.state === 'recording') recorder.stop();
+          return;
+        }
+        exportFrame = requestAnimationFrame(render);
+      };
+      exportFrame = requestAnimationFrame(render);
+      // Guard against browsers that stop delivering video frames in a background tab.
+      const maxDurationMs = Math.max(5000, ((end - start) / Number($('#editorSpeed').value)) * 1000 + 15000);
+      setTimeout(() => { if (recorder.state === 'recording' && performance.now() - startedAt > maxDurationMs) recorder.stop(); }, maxDurationMs + 1000);
+    } catch (err) {
+      if (recorder.state === 'recording') recorder.stop();
+      else { outputStream.getTracks().forEach(track => track.stop()); isExporting = false; $('#exportEdited').disabled = false; $('#previewTrim').disabled = false; toast('영상 재생을 시작하지 못했어요.', 'error'); }
+    }
+  });
+
+  $('#discardEdit').addEventListener('click', () => { clearEdited(); $('#editorProgressWrap').classList.add('hidden'); toast('편집본을 삭제했어요.'); });
+  $('#cancelUpload').addEventListener('click', closeModal);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!originalFile) return toast('먼저 업로드할 동영상을 선택하세요.', 'error');
+    const formData = new FormData(form);
+    if (editedBlob) formData.set('video', editedBlob, 'lantern-edited.webm');
+    const submitButton = $('#submitUpload');
+    submitButton.disabled = true; submitButton.textContent = '업로드 중...';
+    $('#uploadProgressWrap').classList.remove('hidden');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/videos');
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('x-csrf-token', state.csrf);
+    xhr.upload.onprogress = event => {
+      if (!event.lengthComputable) return;
+      const percent = Math.round(event.loaded / event.total * 100);
+      $('#uploadProgressBar').style.width = `${percent}%`;
+      $('#uploadProgressText').textContent = `서버로 전송 중... ${percent}%`;
+    };
+    xhr.onload = () => {
+      let result = {};
+      try { result = JSON.parse(xhr.responseText); } catch { result = { error: xhr.responseText || '업로드 실패' }; }
+      submitButton.disabled = false; submitButton.textContent = '영상 업로드';
+      if (xhr.status < 200 || xhr.status >= 300) return toast(result.error || '업로드 실패', 'error');
+      closeModal(); toast(result.message || '영상이 접수됐어요.'); loadVideos();
+    };
+    xhr.onerror = () => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; toast('네트워크 오류로 업로드하지 못했어요.', 'error'); };
+    xhr.send(formData);
+  });
+}
+async function openAdminPanel() {
+  if (!state.isAdmin) return toast('관리자 권한이 필요합니다.', 'error');
+  try {
+    const [data, support] = await Promise.all([api('/api/admin/pending'), api('/api/admin/support-requests')]);
+    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>영상 검토</h3><p class="modal-sub">승인한 영상만 Moments 공개 피드에 표시됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><button class="btn btn-primary" data-review="approve" data-id="${esc(v.id)}">승인</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
+    $$('[data-review]').forEach(button => button.addEventListener('click', async () => {
+      try { await api(`/api/admin/videos/${encodeURIComponent(button.dataset.id)}/${button.dataset.review}`, { method: 'POST', body: '{}' }); button.closest('article').remove(); toast(button.dataset.review === 'approve' ? '영상이 공개 승인되었습니다.' : '영상이 거절되었습니다.'); if (!$('#pendingList article')) $('#pendingList').innerHTML = '<div class="empty-state">검토 대기 영상이 없습니다.</div>'; loadVideos(); }
+      catch (err) { toast(err.message, 'error'); }
+    }));
+    $$('[data-close-support]').forEach(button => button.addEventListener('click', async () => {
+      try { await api(`/api/admin/support-requests/${encodeURIComponent(button.dataset.closeSupport)}/close`, { method: 'POST', body: '{}' }); button.closest('article').querySelector('strong').textContent += ' · 완료'; button.remove(); toast('문의 상태를 완료로 변경했습니다.'); }
+      catch (err) { toast(err.message, 'error'); }
+    }));
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function showFollowingInfo() {
+  showModal(`<div class="eyebrow">ROBLOX FOLLOWING</div><h2>실제 Roblox 팔로우</h2><p class="modal-sub">LANTERN LIVE는 Roblox 계정의 실제 팔로우를 대신 조작하지 않습니다. 크리에이터 카드의 <strong>Roblox에서 팔로우</strong> 버튼을 눌러 Roblox 공식 프로필에서 직접 팔로우하세요.</p><p class="modal-sub">현재 Roblox의 공개 API 문서상 계정 팔로우 생성은 일반 OAuth 앱에 공개된 기능이 아니므로, 이 웹사이트에서 자동 팔로우를 만들거나 팔로우 목록을 완벽히 동기화한다고 표시하지 않습니다.</p><div class="modal-actions"><button class="btn btn-primary" id="goCreators">크리에이터 찾기</button><button class="btn btn-outline" id="closeFollowing">닫기</button></div>`);
+  $('#goCreators').addEventListener('click', () => { closeModal(); setPage('creators'); });
+  $('#closeFollowing').addEventListener('click', closeModal);
+}
+function openChannel() { if (!requireLogin('내 채널을 보려면 로그인하세요.')) return; openProfile(state.user.userId); }
+async function doSearch() {
+  const q = $('#searchInput').value.trim();
+  if (!q) { toast('검색어를 입력하세요.'); $('#searchInput').focus(); return; }
+  setPage('search');
+  $('#searchQueryTitle').textContent = `“${q}” 검색 결과`;
+  const term = q.toLocaleLowerCase();
+  const lives = state.lives.filter(item => `${item.title} ${item.creator?.displayName || ''} ${item.creator?.username || ''}`.toLocaleLowerCase().includes(term));
+  const videos = state.videos.filter(item => `${item.title} ${item.description || ''} ${item.creator?.displayName || ''} ${item.creator?.username || ''}`.toLocaleLowerCase().includes(term));
+  $('#searchLiveGrid').innerHTML = lives.length ? lives.map(liveCard).join('') : '<div class="empty-state">일치하는 라이브 방송이 없습니다.</div>';
+  $('#searchMomentGrid').innerHTML = videos.length ? videos.map(momentCard).join('') : '<div class="empty-state">일치하는 동영상이 없습니다.</div>';
+  $('#searchCreatorGrid').innerHTML = '<div class="empty-state">크리에이터를 검색하는 중...</div>';
+  if (window.matchMedia('(max-width: 700px)').matches) $('#searchPanel').classList.remove('search-open');
+  try {
+    const data = await api(`/api/creators?q=${encodeURIComponent(q)}`);
+    const creators = data.items || [];
+    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button><a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
+  } catch (err) { $('#searchCreatorGrid').innerHTML = `<div class="empty-state">크리에이터 검색에 실패했어요: ${esc(err.message)}</div>`; }
+}
+
+async function init() {
+  try {
+    const data = await api('/api/bootstrap');
+    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes;
+  } catch (err) { toast(err.message, 'error'); }
+  updateHeader();
+  await Promise.all([loadLives(), loadVideos()]);
+  $('#loginBtn').addEventListener('click', () => {
+    if (!state.robloxConfigured) { showRobloxSetup(); return; }
+    window.location.href = '/auth/roblox';
+  });
+  $('#logoutBtn').addEventListener('click', async () => { try { await api('/auth/logout', { method: 'POST', body: '{}' }); window.location.reload(); } catch (err) { toast(err.message, 'error'); } });
+  $('#modalClose').addEventListener('click', closeModal);
+  $('#modalBackdrop').addEventListener('click', event => { if (event.target.id === 'modalBackdrop') closeModal(); });
+  $('#searchToggle').addEventListener('click', () => { if (window.matchMedia('(max-width: 700px)').matches) $('#searchPanel').classList.toggle('search-open'); $('#searchPanel').classList.remove('hidden'); $('#searchInput').focus(); });
+  $('#searchButton').addEventListener('click', doSearch);
+  $('#searchInput').addEventListener('keydown', event => { if (event.key === 'Enter') doSearch(); });
+  $('#menuToggle')?.addEventListener('click', () => document.body.classList.toggle('sidebar-collapsed'));
+  $$('[data-category]').forEach(button => button.addEventListener('click', () => {
+    $$('[data-category]').forEach(item => item.classList.toggle('active', item === button));
+    const category = button.dataset.category;
+    const matches = text => { const value = String(text || '').toLowerCase(); if (category === 'all') return true; if (category === 'roblox') return /roblox|로블록스|r\d+|blox/i.test(value); if (category === 'minecraft') return /minecraft|마인크래프트|마크/i.test(value); return /game|게임|플레이|rpg|simulator|obby/i.test(value); };
+    const lives = state.lives.filter(item => matches(`${item.title} ${item.creator?.displayName || ''}`));
+    const videos = state.videos.filter(item => matches(`${item.title} ${item.creator?.displayName || ''}`));
+    $('#homeLiveGrid').innerHTML = lives.length ? lives.slice(0, 3).map(liveCard).join('') : '<div class="empty-state">이 카테고리의 라이브가 없습니다.</div>';
+    $('#homeMomentGrid').innerHTML = videos.length ? videos.map(momentCard).join('') : '<div class="empty-state">이 카테고리의 영상이 없습니다.</div>';
+    setPage('home');
+  }));
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const card = event.target.closest('[data-open-live], [data-open-video]');
+    if (!card || event.target.closest('button, a, input')) return;
+    event.preventDefault();
+    if (card.dataset.openLive) { const item = state.lives.find(x => x.id === card.dataset.openLive); if (item) openLive(item); }
+    else if (card.dataset.openVideo) { const item = state.videos.find(x => x.id === card.dataset.openVideo); if (item) openVideo(item); }
+  });
+  document.addEventListener('click', event => {
+    const page = event.target.closest('[data-page]'); if (page) { setPage(page.dataset.page); return; }
+    const action = event.target.closest('[data-action]'); if (action) {
+      const name = action.dataset.action;
+      if (name === 'studio') showStudio();
+      if (name === 'upload') showUpload();
+      if (name === 'channel') openChannel();
+      if (name === 'following') showFollowingInfo();
+      if (name === 'admin') openAdminPanel();
+      return;
+    }
+    const live = event.target.closest('[data-open-live]'); if (live) { const item = state.lives.find(x => x.id === live.dataset.openLive); if (item) openLive(item); return; }
+    const video = event.target.closest('[data-open-video]'); if (video) { const item = state.videos.find(x => x.id === video.dataset.openVideo); if (item) openVideo(item); return; }
+    const creator = event.target.closest('[data-profile]'); if (creator) { openProfile(creator.dataset.profile); return; }
+  });
+  if (new URLSearchParams(location.search).get('login') === 'success') { history.replaceState({}, '', '/'); toast('Roblox 계정이 연결되었습니다.'); }
+}
+
+document.addEventListener('DOMContentLoaded', init);

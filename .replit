@@ -1,0 +1,14 @@
+# LANTERN : Roblox Live — Replit Node.js web deployment
+# The app listens on process.env.PORT (or 3000 for local development).
+entrypoint = "server.js"
+run = "npm start"
+modules = ["nodejs-22"]
+
+[[ports]]
+localPort = 3000
+externalPort = 80
+
+[deployment]
+run = "npm start"
+deploymentTarget = "cloudrun"
+ignorePorts = false

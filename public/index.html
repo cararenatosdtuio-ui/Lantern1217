@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0f0f0f">
+  <meta name="description" content="LANTERN : Roblox Live — Roblox 크리에이터의 라이브 방송과 게임 영상을 만나보세요.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="LANTERN : Roblox Live">
+  <meta property="og:description" content="Roblox 크리에이터의 라이브 방송과 게임 영상을 만나보세요.">
+  <meta property="og:image" content="/icons/lantern-512.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>LANTERN : Roblox Live</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body class="yt-shell">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn menu-toggle" id="menuToggle" aria-label="메뉴">☰</button>
+      <a class="brand" href="#home" aria-label="LANTERN 홈">
+        <img class="brand-image" src="/icons/lantern-192.png" alt="" width="34" height="34">
+        <span class="brand-copy"><strong>LANTERN</strong><small>ROBLOX LIVE</small></span>
+      </a>
+    </div>
+
+    <div class="search-area" id="searchPanel">
+      <div class="search-box">
+        <span class="search-symbol">⌕</span>
+        <input id="searchInput" type="search" placeholder="검색" aria-label="검색" maxlength="80">
+        <button id="searchButton" class="search-submit" aria-label="검색">⌕</button>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button class="icon-btn search-voice" id="searchToggle" aria-label="검색">⌕</button>
+      <button class="create-button" data-action="studio"><span>＋</span> 만들기</button>
+      <button class="icon-btn notification-btn" aria-label="알림">♧</button>
+      <button class="btn btn-ghost" id="loginBtn">Roblox 로그인</button>
+      <div class="user-menu hidden" id="userMenu">
+        <img id="userAvatar" class="avatar avatar-sm" alt="">
+        <span id="userDisplayName"></span>
+        <button class="text-btn" id="logoutBtn">로그아웃</button>
+      </div>
+    </div>
+  </header>
+
+  <aside class="sidebar" id="sidebar">
+    <nav class="side-navigation" aria-label="주 메뉴">
+      <div class="side-group">
+        <button class="side-link active" data-page="home"><span class="side-icon">⌂</span><span>홈</span></button>
+        <button class="side-link" data-page="moments"><span class="side-icon shorts-icon">▣</span><span>Moments</span></button>
+        <button class="side-link" data-page="live"><span class="side-icon live-side-icon">●</span><span>라이브</span></button>
+      </div>
+      <div class="side-divider"></div>
+      <div class="side-group">
+        <div class="side-heading">내 페이지 <span>›</span></div>
+        <button class="side-link" data-action="channel"><span class="side-icon">◉</span><span>내 채널</span></button>
+        <button class="side-link" data-action="following"><span class="side-icon">▤</span><span>팔로잉</span></button>
+        <button class="side-link" data-page="creators"><span class="side-icon">♙</span><span>크리에이터 탐색</span></button>
+      </div>
+      <div class="side-divider"></div>
+      <div class="side-group">
+        <div class="side-heading">만들기</div>
+        <button class="side-link" data-action="studio"><span class="side-icon">＋</span><span>크리에이터 스튜디오</span></button>
+        <button class="side-link" data-action="upload"><span class="side-icon">⇧</span><span>동영상 업로드</span></button>
+        <button class="side-link hidden" data-action="admin" id="adminLink"><span class="side-icon">⚙</span><span>관리자 검토</span></button>
+      </div>
+      <div class="sidebar-note">
+        <strong>LANTERN : Roblox Live</strong>
+        <p>Roblox 크리에이터를 위한 독립 커뮤니티 플랫폼</p>
+        <span>Independent community project</span>
+      </div>
+    </nav>
+  </aside>
+
+  <main class="main-content">
+    <div class="category-bar" id="categoryBar">
+      <button class="category-chip active" data-category="all">전체</button>
+      <button class="category-chip" data-page="live">라이브</button>
+      <button class="category-chip" data-page="moments">Moments</button>
+      <button class="category-chip" data-category="roblox">Roblox</button>
+      <button class="category-chip" data-category="minecraft">Minecraft</button>
+      <button class="category-chip" data-category="gaming">게임 플레이</button>
+      <button class="category-chip" data-page="creators">크리에이터</button>
+    </div>
+
+    <section class="page active" id="page-home">
+      <div class="feed-heading">
+        <div><h1>추천 동영상</h1><p>Roblox 크리에이터와 게임 커뮤니티의 새로운 영상</p></div>
+        <div class="feed-heading-actions"><span class="sr-only" id="statLive">0</span><span class="sr-only" id="statVideos">0</span><span class="feed-sort-label">LANTERN 피드</span></div>
+      </div>
+
+      <section class="feed-section" aria-labelledby="liveSectionTitle">
+        <div class="section-heading compact-heading">
+          <div class="section-title-row"><span class="section-live-dot"></span><h2 id="liveSectionTitle">지금 라이브</h2><span class="section-count" id="liveCountLabel">실시간 방송</span></div>
+          <button class="link-btn" data-page="live">모두 보기 <span>→</span></button>
+        </div>
+        <div class="video-grid live-grid" id="homeLiveGrid"><div class="empty-state">지금 진행 중인 방송이 없습니다.</div></div>
+      </section>
+
+      <section class="feed-section">
+        <div class="section-heading compact-heading">
+          <div><h2>새로운 Moments</h2><p>플레이의 순간을 영상으로 만나보세요.</p></div>
+          <button class="link-btn" data-page="moments">모두 보기 <span>→</span></button>
+        </div>
+        <div class="video-grid moment-grid" id="homeMomentGrid"><div class="empty-state">아직 공개된 Moments가 없습니다.</div></div>
+      </section>
+
+      <section class="creator-prompt">
+        <div class="prompt-icon">＋</div>
+        <div><strong>나도 크리에이터로 시작하기</strong><p>Roblox 계정을 연결하고 첫 라이브 또는 영상을 공유해 보세요.</p></div>
+        <button class="btn btn-primary" data-action="studio">만들기</button>
+      </section>
+    </section>
+
+    <section class="page" id="page-live">
+      <div class="page-heading-row"><div><h1>라이브</h1><p>지금 방송 중인 크리에이터를 만나보세요.</p></div><button class="btn btn-primary" data-action="studio">＋ 방송 시작</button></div>
+      <div class="section-heading compact-heading"><div class="section-title-row"><span class="section-live-dot"></span><h2>현재 방송 중</h2></div><span class="filter-note">사이트 카메라·화면 방송 및 OBS 방송</span></div>
+      <div class="video-grid live-grid live-grid-large" id="liveGrid"><div class="empty-state">방송을 불러오는 중...</div></div>
+    </section>
+
+    <section class="page" id="page-moments">
+      <div class="page-heading-row"><div><h1>Moments</h1><p>짧은 게임 영상과 인상적인 플레이를 둘러보세요.</p></div><button class="btn btn-primary" data-action="upload">＋ 동영상 업로드</button></div>
+      <div class="video-grid moment-grid moment-grid-large" id="momentGrid"><div class="empty-state">영상을 불러오는 중...</div></div>
+      <p class="moderation-note">업로드한 영상은 안전 검토 후 공개됩니다. 본인 또는 다른 사람의 개인정보가 노출된 영상은 올리지 마세요.</p>
+    </section>
+
+    <section class="page" id="page-creators">
+      <div class="page-heading-row"><div><h1>크리에이터</h1><p>Roblox 계정으로 연결된 LANTERN LIVE 크리에이터를 찾아보세요.</p></div></div>
+      <div class="creator-grid" id="creatorGrid"><div class="empty-state">크리에이터를 불러오는 중...</div></div>
+    </section>
+
+    <section class="page" id="page-search">
+      <div class="page-heading-row"><div><h1 id="searchQueryTitle">검색 결과</h1><p>영상, 라이브 방송과 크리에이터 검색 결과입니다.</p></div></div>
+      <section class="search-results-section"><div class="section-heading compact-heading"><h2>라이브 방송</h2></div><div class="video-grid live-grid" id="searchLiveGrid"><div class="empty-state">검색어를 입력해 보세요.</div></div></section>
+      <section class="search-results-section"><div class="section-heading compact-heading"><h2>동영상</h2></div><div class="video-grid moment-grid" id="searchMomentGrid"><div class="empty-state">검색어를 입력해 보세요.</div></div></section>
+      <section class="search-results-section"><div class="section-heading compact-heading"><h2>크리에이터</h2></div><div class="creator-grid" id="searchCreatorGrid"><div class="empty-state">검색어를 입력해 보세요.</div></div></section>
+    </section>
+
+    <section class="page" id="page-profile">
+      <div id="profileContent"><div class="empty-state">크리에이터 정보를 불러오는 중...</div></div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <button class="modal-close" id="modalClose" aria-label="닫기">×</button>
+      <div id="modalContent"></div>
+    </section>
+  </div>
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+  <footer class="footer"><span>© LANTERN : Roblox Live</span><span>Independent community project · Not affiliated with Roblox Corporation</span><a href="/privacy">개인정보 처리방침</a><a href="/terms">서비스 이용약관</a><a href="/support">문의</a><a href="https://www.roblox.com/info/terms" target="_blank" rel="noreferrer">Roblox 이용약관</a></footer>
+</body>
+</html>
