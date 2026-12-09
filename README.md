@@ -2,27 +2,31 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 패키지 버전은 **v0.6.2**입니다.
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 패키지 버전은 **v0.6.8**입니다.
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
 - WebRTC 신호 서버, 방송자 하트비트, 시청자 참여/퇴장 및 기본 3명 시청 제한
-- OBS RTMP → MediaMTX → HLS 기존 방송 경로도 유지
+- OBS RTMP → MediaMTX → HLS 방송 경로 및 OBS 연결 상태 확인
 - Roblox 사용자 ID 기반 크리에이터 채널
 - Roblox 공개 팔로워 수 조회(실패 시 `—` 표시)
+- 라이브 방송은 Roblox 팔로워 100명 이상만 가능하며 서버에서 방송 생성/송출을 각각 검증
 - YouTube 스타일의 동영상 탐색 UI: 고정 검색창, 좌측 사이드바, 카테고리 필터, 영상/라이브 카드, 통합 검색 결과
 - Roblox 공식 프로필로 이동하는 실제 팔로우 링크
-- Moments 동영상 업로드, 검토 대기, 승인 후 공개 (Roblox 캡처 / OBS / 외부 영상 편집 프로그램)
+- Moments 동영상 업로드(기기 파일 선택), 검토 대기, 승인 후 공개 (Roblox 캡처 / OBS / 외부 영상 편집 프로그램)
+- MP4·M4V·WebM·MOV 영상 업로드는 최대 30분까지 허용하며 브라우저와 서버에서 모두 길이를 검사
 - 플랫폼 내 브라우저 영상 편집기: 구간 자르기, 16:9·9:16·1:1·원본 비율, 배속, 음소거, 텍스트 오버레이, WebM 내보내기
-- OBS 녹화 포맷: MP4·MOV·WebM 직접 업로드, MKV·FLV·TS·AVI는 FFmpeg로 MP4 변환 (Docker 이미지에 FFmpeg 포함)
+- OBS 녹화 포맷: MP4·M4V·MOV·WebM 직접 업로드, MKV·FLV·TS·AVI는 FFmpeg로 MP4 변환 (Docker 이미지에 FFmpeg 포함)
 - Moments 좋아요 및 댓글
 - OBS에서 RTMP 송출 → MediaMTX → 웹사이트 HLS 시청
 - 신고 접수 및 관리자 영상 승인 API
 - Roblox 게임 안에서 공식 Robux Transfer UI를 여는 Lua 스크립트
-- Roblox CaptureService를 이용한 최대 30초 Moments 캡처 패널
+- Roblox CaptureService를 이용한 최대 30초 Moments 캡처 패널(게임 내 캡처)
+- 기기에서 영상 파일을 선택해 업로드하며, 외부 영상은 최대 30분(서버 ffprobe 검증)
 - LANTERN 브랜드 아이콘, 브라우저 favicon, iOS/PWA 홈 화면 아이콘 및 웹 앱 Manifest
 - Render 무료 플랜용 Blueprint(`render.yaml`) 및 한국어 배포 가이드
-- Roblox OAuth PKCE 공개 클라이언트 지원: Client ID만 필수, Client Secret은 선택
+- Roblox OAuth Authorization Code + PKCE 지원, confidential backend에서는 서버 환경 변수에 Client Secret 저장 지원
+- OAuth 오류 상세 코드 표시, 토큰 엔드포인트 응답 분석, 세션 영속화 보강
 - 로그인 설정 누락 시 정확한 Redirect URI와 Creator Hub 바로가기를 제공하는 설정 안내
 - Windows에서 Roblox Client ID를 `.env`에 자동 입력하는 `CONFIGURE_ROBLOX_ID.bat`
 - Replit 무료 Starter용 Node.js 실행/게시 설정(`.replit`) 및 배포 가이드
@@ -135,8 +139,8 @@ Roblox 공식 문서에서 사용자 팔로워/팔로잉 목록 및 일부 팔�
 
 ## 5. OBS 라이브 방송
 
-1. 사이트에서 Roblox 로그인 후 `방송 시작`을 누릅니다.
-2. 방송 제목을 입력해 송출 정보를 발급받습니다.
+1. Roblox 로그인 후 공개 팔로워 수가 100명 이상인지 확인합니다. 이 제한은 OBS와 브라우저 방송 모두에 적용됩니다. 서버도 방송 생성과 OBS 송출 인증 단계에서 다시 검사합니다.
+2. 사이트에서 `방송 시작`을 누르고 방송 제목을 입력해 송출 정보를 발급받습니다.
 3. OBS → 설정 → 방송에서 서비스 `사용자 지정`을 선택합니다.
 4. 서버와 스트림 키를 각각 입력합니다.
 5. 화면 캡처 소스로 Roblox 또는 Minecraft 등 PC 게임을 추가합니다.
@@ -151,7 +155,7 @@ Roblox 공식 문서에서 사용자 팔로워/팔로잉 목록 및 일부 팔�
 - 키프레임 간격: 2초
 - 오디오: AAC, 128 Kbps
 
-로컬 Docker 주소는 같은 컴퓨터에서만 쓸 수 있습니다. 다른 사람이 시청하게 하려면 공개 서버, 도메인, HTTPS, 방화벽/포트, 적절한 업로드 대역폭이 필요합니다. 프로덕션에서는 HLS 전송 비용과 CDN 비용이 발생할 수 있습니다.
+로컬 Docker 주소는 같은 컴퓨터에서만 쓸 수 있습니다. 공개 서비스의 OBS 방송에는 별도의 인터넷 공개 MediaMTX 서버/VPS가 필요합니다. Render 무료 웹 서비스는 공개 HTTP 포트 하나만 전달하므로 RTMP 인입 TCP 1935를 직접 받을 수 없습니다. 미디어 서버 설정, HTTPS HLS 프록시, Render 환경 변수는 `docs/OBS_MIN_100_KO.md`를 참고하세요. 미디어 서버 주소가 설정되지 않으면 OBS 선택 항목은 비활성화됩니다. 프로덕션에서는 HLS 전송 비용과 CDN 비용이 발생할 수 있습니다.
 
 ## 6. Moments 촬영 및 업로드
 
@@ -163,7 +167,8 @@ Roblox 공식 문서에서 사용자 팔로워/팔로잉 목록 및 일부 팔�
 - OBS 권장 설정: `설정 → 출력 → 녹화`에서 MKV를 사용하면 녹화 도중 프로그램/PC가 비정상 종료되어도 파일을 복구할 가능성이 높습니다. LANTERN에 업로드하기 전에 OBS의 `파일 → 녹화 다시 다중화(Remux Recordings)`를 사용해 MP4로 바꿀 수도 있습니다. 자동으로 MP4 리먹스를 켜는 옵션도 OBS에 있습니다. 자세한 내용: https://obsproject.com/kb/standard-recording-output-guide
 - 플랫폼 내 편집기는 브라우저에서 동작하며 시작/종료 구간, 원본/16:9/9:16/1:1 비율, 배속, 음소거, 텍스트 오버레이를 지원합니다. 결과물은 브라우저의 MediaRecorder가 지원하는 WebM 코덱으로 출력됩니다. 최신 Chrome/Edge 사용을 권장합니다.
 - MP4, WebM, MOV, MKV, FLV, TS, AVI, M4V, MPEG 파일을 지원합니다. 단, 브라우저 편집 미리보기는 MP4/WebM/MOV 계열 파일이 더 적합합니다. MKV/FLV/TS/AVI는 서버에서 변환 후 공개할 수 있으나 업로드 전 브라우저 편집은 제한됩니다.
-- 기본 용량 제한은 1 GiB이며 `.env`의 `MAX_UPLOAD_BYTES`로 변경할 수 있습니다. 서버 저장 공간과 네트워크 용량을 고려해 설정하세요.
+- 영상 길이 제한은 30분이며 ffprobe로 서버에서 검사합니다. 파일 크기 제한은 별도이며 `.env`의 `MAX_UPLOAD_BYTES`로 조절합니다. Render 무료 배포 설정은 100MB입니다.
+- 라이브 방송 자격: Roblox 공개 팔로워 100명 이상. `GET /api/me/live-eligibility`에서 확인하고 `POST /api/live` 및 MediaMTX publish 인증에서 서버가 검증합니다.
 - 업로드 파일은 기본적으로 `pending` 상태입니다.
 - 운영자가 승인한 영상만 공개 피드와 `/media/:id`에서 재생됩니다.
 - 운영자 Roblox User ID를 `.env`의 `ADMIN_ROBLOX_USER_IDS`에 쉼표로 입력합니다.
@@ -223,7 +228,9 @@ LANTERN-Roblox-Live/
     index.html
     styles.css
     app.js
-  mediamtx/mediamtx.yml              OBS RTMP / HLS 설정
+  mediamtx/mediamtx.yml              로컬 OBS RTMP / HLS 설정
+  mediamtx/mediamtx.production.yml   공개 웹사이트용 MediaMTX 인증/CORS 설정
+  docker-compose.media-server.yml   별도 미디어 서버 실행 구성
   roblox/ServerScriptService/        공식 Robux transfer 서버 스크립트
   roblox/StarterPlayerScripts/       게임 내 후원 패널 + Moments 캡처
   docker-compose.yml                웹 앱 + MediaMTX
@@ -243,6 +250,7 @@ LANTERN-Roblox-Live/
 - Roblox CaptureService: https://create.roblox.com/docs/reference/engine/classes/CaptureService
 - MediaMTX authentication: https://mediamtx.org/docs/features/authentication
 - MediaMTX configuration: https://mediamtx.org/docs/references/configuration-file
+- OBS 방송 및 100명 팔로워 제한: docs/OBS_MIN_100_KO.md
 
 
 ## Windows startup troubleshooting (v0.4.1)
@@ -300,4 +308,4 @@ The launcher first tries Docker Desktop. If Docker is unavailable, it falls back
 
 ## GitHub 업로드 (Windows)
 
-빈 GitHub 저장소로 프로젝트를 올리려면 폴더 안의 `PUBLISH_TO_GITHUB.bat`을 실행하세요. Git for Windows와 브라우저 GitHub 인증이 필요합니다. `.env`, `.data`, `node_modules`는 `.gitignore`로 제외됩니다. 자세한 내용은 `GITHUB_UPLOAD_KO.md`를 참고하세요.
+프로젝트 수정본을 GitHub `main` 브랜치에 올리려면 `PUBLISH_TO_GITHUB.bat`을 실행하세요. 이 배포기는 PowerShell을 사용해 공백·괄호가 포함된 Windows 경로도 안전하게 처리하며, Git for Windows와 브라우저 GitHub 인증이 필요합니다. `.env`, `.data`, `node_modules`, 인증서/키 파일은 제외됩니다. 자세한 내용은 `GITHUB_UPLOAD_KO.md`를 참고하세요.

@@ -1,0 +1,20 @@
+LANTERN : Roblox Live v0.6.6 — 최종 로그인 설정
+
+현재 Render 배포 주소와 기본 환경 변수는 설정되어 있습니다.
+사이트: https://lantern-roblox-live.onrender.com
+Redirect URL: https://lantern-roblox-live.onrender.com/auth/roblox/callback
+
+이 패키지는 Roblox OAuth 실패 원인을 읽어 LANTERN 화면에 설명하고 서버 로그에 비밀값 없이 기록하도록 개선했습니다.
+
+Roblox 계정 소유자만 변경할 수 있는 앱 권한 설정:
+
+1) Creator Hub > OAuth 2.0 Apps > LANTERN 앱 > Edit > Permission Scopes에서 openid와 profile을 모두 선택하고 저장합니다. profile을 사용하려면 openid도 필요합니다. 이전의 '이 애플리케이션에는 허용되지 않는 범위: openid' 오류는 이 권한이 빠졌을 때 나옵니다.
+2) Redirect URL은 위 주소와 정확히 일치해야 합니다. 이미 등록되어 있으므로 바꾸지 마세요.
+3) 새 버전의 오류 화면이 invalid_client라고 표시한다면, Creator Hub에서 해당 LANTERN 앱의 Client Secret을 확인/재생성하고 Render Environment의 ROBLOX_CLIENT_SECRET에 직접 입력합니다. secret을 채팅이나 GitHub에 올리지 마세요. invalid_grant라면 새 로그인 흐름을 처음부터 다시 시작합니다.
+
+코드 업데이트:
+1) ZIP 안의 LANTERN-Roblox-Live 폴더를 기존 프로젝트와 같은 상위 폴더에 풀어 파일을 덮어씁니다. 기존 프로젝트의 .git 폴더는 삭제하지 마세요.
+2) LANTERN-Roblox-Live 폴더 안에서 PUBLISH_TO_GITHUB.bat을 실행합니다.
+3) GitHub 업로드가 완료되면 Render가 main 브랜치 변경을 감지해 자동 배포합니다. Render 배포 상태가 Live가 된 뒤 LANTERN 홈에서 새 로그인 흐름을 시작합니다.
+
+보안: Client Secret, Roblox 비밀번호, 보안 쿠키는 ChatGPT 대화나 GitHub에 입력하지 마세요.

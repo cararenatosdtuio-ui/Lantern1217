@@ -1,5 +1,24 @@
 # 변경 기록
 
+## v0.6.8 — OBS 방송 연결 준비 및 팔로워 자격 제한
+
+- Roblox 공개 팔로워 100명 이상만 브라우저/WebRTC 및 OBS 라이브 방송을 시작할 수 있도록 서버 측 검증을 추가했습니다.
+- 크리에이터 스튜디오에서 현재 팔로워 수와 방송 자격을 표시하고, 100명 미만이면 방송 시작을 차단합니다.
+- OBS 외부 방송은 `RTMP_SERVER_URL`과 `HLS_BASE_URL`이 실제로 설정되어야만 활성화합니다. 잘못된 `localhost` 송출 정보를 공개 사이트 사용자에게 발급하지 않습니다.
+- MediaMTX가 OBS 송출 인증을 요청할 때도 팔로워 조건을 검증합니다.
+- 프로덕션 MediaMTX 설정 예시, 별도 미디어 서버용 Compose 파일, Caddy HTTPS HLS 프록시 가이드를 추가했습니다.
+- Render 웹 서비스의 포트 제약과 별도 RTMP/HLS 서버가 필요한 이유를 배포 문서에 명시했습니다.
+
+
+## v0.6.6 — Roblox OAuth 진단 및 오류 화면 개선
+
+- Roblox OAuth 콜백에서 토큰 API의 오류 코드와 설명을 안전하게 읽고, 비밀값/인증 코드는 로그에 남기지 않도록 개선했습니다.
+- 로그인 실패 시 흰색 기본 오류 페이지 대신 LANTERN 스타일의 오류 안내와 다시 로그인 버튼을 표시합니다.
+- PKCE 세션을 Roblox로 이동하기 전에 저장하고, 로그인 성공 후 세션 저장도 명시적으로 완료하도록 보강했습니다.
+- Client Secret이 설정된 서버 백엔드는 `client_secret_post`와 PKCE를 함께 사용합니다.
+- Creator Hub에서 `openid` 및 `profile` 권한을 모두 활성화해야 하는 점과 현재 배포 URL을 문서에 명시했습니다.
+
+
 ## v0.6.2 — Roblox OAuth 설정 단순화
 
 - Roblox OAuth Authorization Code + PKCE 공개 클라이언트 모드를 추가했습니다. Client ID만 필수이며 Client Secret은 기밀 클라이언트에서만 선택적으로 사용합니다.
@@ -33,3 +52,12 @@
 - Added a Windows one-click GitHub publisher for the configured repository.
 - Keeps `.env`, `.data`, and `node_modules` excluded through `.gitignore`.
 - Added Korean GitHub upload instructions.
+
+
+## v0.6.7 — Device file upload + 30-minute limit
+
+- Added a clear **내 기기에서 파일 선택** control for local PC/mobile video files.
+- Made MP4, M4V, WebM, and MOV the visible supported formats in the picker.
+- Enforced a 30-minute maximum in both the browser UI and server-side media probe.
+- Added server-side duration inspection with a bundled ffprobe binary; invalid/unreadable or overlength uploads are rejected before moderation.
+- Kept the existing upload byte limit independent from the 30-minute duration rule.

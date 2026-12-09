@@ -6,7 +6,7 @@
 
 - GitHub 계정
 - Render 계정
-- Roblox OAuth 앱의 Client ID (PKCE 공개 클라이언트에서는 Client Secret 불필요)
+- Roblox OAuth 앱의 Client ID 및 앱 유형에 따른 Client Secret (서버 confidential client 방식 사용 시)
 - Roblox OAuth Redirect URI 등록 권한
 
 제가 사용자 계정에 직접 로그인하거나 외부 서비스에 사이트를 게시할 수는 없습니다. 소스코드를 본인 GitHub 저장소에 올리고 Render에서 연결하는 단계는 계정 소유자가 승인해야 합니다.

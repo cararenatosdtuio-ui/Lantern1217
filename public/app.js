@@ -1,6 +1,6 @@
 'use strict';
 
-const state = { user: null, csrf: '', robloxConfigured: false, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
+const state = { user: null, csrf: '', robloxConfigured: false, obsConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', page: 'home', lives: [], videos: [], creators: [] };
 let liveChatTimer = null;
 let currentLiveHls = null;
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -159,7 +159,7 @@ function openLive(item) {
   const isSiteLive = item.transport === 'webrtc';
   showModal(`<div class="eyebrow">LIVE BROADCAST</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
     <video id="livePlayer" class="video-player" controls autoplay playsinline></video>
-    ${isSiteLive ? '<div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>' : ''}
+    ${isSiteLive ? '<div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>' : (item.hlsUrl ? '' : '<div id="hlsViewerStatus" class="live-status">이 OBS 방송의 미디어 서버가 연결되지 않아 재생할 수 없습니다.</div>')}
     <div class="modal-actions"><a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
     <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
     <p class="moderation-note">${isSiteLive ? '영상과 음성은 WebRTC로 방송자 기기에서 시청자 기기로 직접 전송됩니다. 네트워크에 따라 연결이 제한될 수 있습니다.' : '방송이 아직 연결되지 않았거나 HLS 플레이어에 표시되기까지 수 초가 걸릴 수 있습니다.'}</p>`);
@@ -169,10 +169,10 @@ function openLive(item) {
       const status = $('#siteViewerStatus');
       if (status) status.textContent = err.message;
     });
-  } else if (window.Hls && Hls.isSupported()) {
+  } else if (item.hlsUrl && window.Hls && Hls.isSupported()) {
     currentLiveHls = new Hls({ enableWorker: true, lowLatencyMode: false });
     currentLiveHls.loadSource(item.hlsUrl); currentLiveHls.attachMedia(video);
-  } else if (video.canPlayType('application/vnd.apple.mpegurl')) video.src = item.hlsUrl;
+  } else if (item.hlsUrl && video.canPlayType('application/vnd.apple.mpegurl')) video.src = item.hlsUrl;
   $('#reportLive').addEventListener('click', () => reportTarget('live', item.id));
   loadLiveMessages(item.id);
   liveChatTimer = setInterval(() => { if (!$('#modalBackdrop').classList.contains('hidden') && $('#liveChatMessages')) loadLiveMessages(item.id); }, 3000);
@@ -495,10 +495,28 @@ async function showStudio() {
     }
   } catch (err) { toast(err.message, 'error'); return; }
 
-  showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">웹사이트에서 카메라·마이크 또는 PC 화면을 바로 방송하거나, OBS 외부 송출을 선택할 수 있습니다.</p>
+  // Show eligibility before exposing the broadcast controls. The API checks again on creation.
+  let eligibility;
+  try { eligibility = await api('/api/me/live-eligibility'); }
+  catch (err) {
+    showModal(`<div class="eyebrow">LIVE ELIGIBILITY</div><h2>방송 자격을 확인할 수 없어요</h2><p class="modal-sub">${esc(err.message)} Roblox 팔로워 수를 확인할 수 있어야 방송 자격을 검증할 수 있습니다.</p><div class="modal-actions"><button class="btn btn-primary" id="retryLiveEligibility">다시 확인</button><button class="btn btn-outline" id="closeEligibility">닫기</button></div>`);
+    $('#retryLiveEligibility').addEventListener('click', () => { closeModal(); showStudio(); });
+    $('#closeEligibility').addEventListener('click', closeModal);
+    return;
+  }
+  if (!eligibility.eligible) {
+    const current = Number(eligibility.followersCount || 0);
+    const needed = Math.max(0, Number(eligibility.requiredFollowers || state.minLiveFollowers) - current);
+    showModal(`<div class="eyebrow">LIVE ELIGIBILITY</div><h2>아직 방송을 시작할 수 없어요</h2><p class="modal-sub">LANTERN 라이브는 스팸 및 악용 방지를 위해 Roblox 팔로워 ${Number(eligibility.requiredFollowers || state.minLiveFollowers).toLocaleString()}명 이상인 크리에이터만 이용할 수 있습니다.</p><div class="stream-details"><div class="eyebrow">CURRENT ROBLOX FOLLOWERS</div><h2>${current.toLocaleString()} / ${Number(eligibility.requiredFollowers || state.minLiveFollowers).toLocaleString()}</h2><p class="moderation-note">방송 자격까지 ${needed.toLocaleString()}명이 더 필요합니다.</p></div><div class="modal-actions"><a class="btn btn-primary" href="${profileLink(state.user.userId)}" target="_blank" rel="noreferrer">내 Roblox 프로필</a><button class="btn btn-outline" id="closeEligibility">닫기</button></div>`);
+    $('#closeEligibility').addEventListener('click', closeModal);
+    return;
+  }
+
+  showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">웹사이트에서 카메라·마이크 또는 PC 화면을 바로 방송하거나, 연결된 OBS 외부 송출을 선택할 수 있습니다.</p><div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label">방송 제목</label><input class="field" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label">방송 소개 (선택)</label><textarea class="field" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <label class="form-label">방송 방식</label><select class="field" name="transport"><option value="webrtc">사이트에서 바로 방송 (카메라 / 화면 공유)</option><option value="rtmp">OBS 등 외부 방송 프로그램</option></select>
+    <label class="form-label">방송 방식</label><select class="field" name="transport"><option value="webrtc">사이트에서 바로 방송 (카메라 / 화면 공유)</option><option value="rtmp" ${state.obsConfigured ? '' : 'disabled'}>OBS 외부 방송 ${state.obsConfigured ? '' : '(미디어 서버 연결 필요)'}</option></select>
+    ${state.obsConfigured ? '<p class="moderation-note">OBS 미디어 서버 주소 설정됨 · 서버 주소와 스트림 키를 발급합니다.</p>' : '<p class="moderation-note">OBS 송출 경로는 지원하지만 현재 공개 사이트에 RTMP/HLS 미디어 서버가 연결되어 있지 않습니다. 서버 연결 전까지 OBS 방송은 비활성화되어 있습니다.</p>'}
     <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
   $('#liveForm').addEventListener('submit', async event => {
@@ -514,7 +532,7 @@ async function showStudio() {
         <label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="streamKeyText">${esc(result.streamKey)}</code><button data-copy="streamKeyText">복사</button></div>
         <label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(result.playbackUrl)}</code></div></div>
         <ol class="steps"><li>OBS Studio → 설정 → 방송에서 서비스는 <strong>사용자 지정</strong>을 선택합니다.</li><li>서버와 스트림 키를 각각 입력합니다.</li><li>OBS에서 방송 시작을 누른 뒤 LANTERN LIVE 라이브 탭에서 확인합니다.</li></ol>
-        <p class="moderation-note">${esc(result.warning)} · 무료 웹 호스팅은 보통 RTMP 인입 포트를 제공하지 않습니다. OBS 방송은 RTMP 포트를 제공하는 별도 미디어 서버가 필요할 수 있습니다.</p>
+        <p class="moderation-note">${esc(result.warning)} OBS 방송을 종료한 뒤 이 화면에서 LANTERN 방송도 종료하세요. 스트림 키는 비밀번호처럼 취급하고 외부에 공유하지 마세요.</p>
         <div class="modal-actions"><button class="btn btn-outline" id="finishSetup">정보 닫기</button><button class="btn btn-primary" id="endCreatedLive">방송 종료</button></div>`);
       $$('[data-copy]').forEach(button => button.addEventListener('click', async () => { const text = $(`#${button.dataset.copy}`).textContent; await navigator.clipboard.writeText(text); toast('복사했습니다.'); }));
       $('#finishSetup').addEventListener('click', () => { closeModal(); loadLives(); setPage('live'); });
@@ -536,8 +554,8 @@ function showUpload() {
       <label class="form-label">설명</label><textarea class="field" name="description" maxlength="700" placeholder="이 순간을 소개해 주세요."></textarea>
       <label class="form-label">영상 출처</label>
       <select class="field" name="source" id="uploadSource"><option value="obs_recording">OBS 녹화</option><option value="roblox_capture">Roblox 촬영</option><option value="other">다른 영상 프로그램</option></select>
-      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB</label>
-      <div class="dropzone upload-dropzone"><strong>MP4 · WebM · MOV · MKV · FLV · TS · AVI</strong><span>OBS 녹화 파일을 선택하거나 여기에 준비하세요.</span><input type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,.mkv,.flv,.ts,.avi,.mpeg,.mpg,video/*" required></div>
+      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB · 영상 길이 최대 30분</label>
+      <div class="dropzone upload-dropzone"><input class="upload-file-input" type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,video/mp4,video/webm,video/quicktime"><label class="upload-file-button" for="uploadFile">내 기기에서 파일 선택</label><strong>MP4 · M4V · WebM · MOV</strong><span>컴퓨터 또는 휴대폰에 저장된 동영상 파일을 선택하세요. 최대 30분.</span></div>
       <div id="fileInfo" class="file-info hidden"></div>
       <section id="videoEditor" class="video-editor hidden">
         <div class="editor-heading"><div><div class="eyebrow">IN-BROWSER VIDEO EDITOR</div><h3>영상 편집기</h3></div><span class="editor-local-badge">기기에서 편집</span></div>
@@ -576,6 +594,7 @@ function showUpload() {
   let editedBlob = null;
   let editedUrl = null;
   let editorDuration = 0;
+  let durationTooLong = false;
   let isExporting = false;
   let exportFrame = 0;
   let activeRecorder = null;
@@ -630,6 +649,8 @@ function showUpload() {
     clearEdited();
     originalFile = fileInput.files?.[0] || null;
     editorDuration = 0;
+    durationTooLong = false;
+    $('#submitUpload').disabled = false;
     if (!originalFile) {
       editor.classList.add('hidden'); $('#fileInfo').classList.add('hidden');
       if (sourceUrl) URL.revokeObjectURL(sourceUrl); sourceUrl = null;
@@ -638,13 +659,13 @@ function showUpload() {
     }
     if (originalFile.size > state.maxUploadBytes) {
       toast(`파일이 업로드 제한(${maxMb} MB)을 초과했어요.`, 'error');
-      fileInput.value = ''; originalFile = null; editor.classList.add('hidden'); $('#fileInfo').classList.add('hidden');
+      fileInput.value = ''; originalFile = null; editor.classList.add('hidden'); $('#fileInfo').classList.add('hidden'); $('#submitUpload').disabled = true;
       if (sourceUrl) URL.revokeObjectURL(sourceUrl); sourceUrl = null;
       preview.removeAttribute('src'); preview.load();
       return;
     }
     $('#fileInfo').classList.remove('hidden');
-    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB`;
+    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB · 길이 최대 30분`;
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     sourceUrl = URL.createObjectURL(originalFile);
     preview.src = sourceUrl;
@@ -668,6 +689,13 @@ function showUpload() {
   });
   preview.addEventListener('loadedmetadata', () => {
     editorDuration = Number.isFinite(preview.duration) ? preview.duration : 0;
+    durationTooLong = editorDuration > (state.maxVideoDurationSeconds || 1800);
+    $('#submitUpload').disabled = durationTooLong;
+    if (durationTooLong) {
+      $('#editorDuration').textContent = '30분 초과 · 업로드할 수 없습니다.';
+      toast('영상은 최대 30분까지만 업로드할 수 있어요.', 'error');
+      return;
+    }
     $('#trimStart').value = '0'; $('#trimEnd').value = editorDuration.toFixed(1);
     $('#trimStart').max = editorDuration; $('#trimEnd').max = editorDuration;
     $('#trimStartRange').max = editorDuration; $('#trimEndRange').max = editorDuration;
@@ -821,7 +849,8 @@ function showUpload() {
   $('#cancelUpload').addEventListener('click', closeModal);
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if (!originalFile) return toast('먼저 업로드할 동영상을 선택하세요.', 'error');
+    if (!originalFile) return toast('먼저 기기에서 업로드할 동영상 파일을 선택하세요.', 'error');
+    if (durationTooLong) return toast('영상은 최대 30분까지만 업로드할 수 있어요.', 'error');
     const formData = new FormData(form);
     if (editedBlob) formData.set('video', editedBlob, 'lantern-edited.webm');
     const submitButton = $('#submitUpload');
@@ -892,7 +921,7 @@ async function doSearch() {
 async function init() {
   try {
     const data = await api('/api/bootstrap');
-    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes;
+    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.obsConfigured = Boolean(data.obsConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = Number(data.maxVideoDurationSeconds) || 1800;
   } catch (err) { toast(err.message, 'error'); }
   updateHeader();
   await Promise.all([loadLives(), loadVideos()]);

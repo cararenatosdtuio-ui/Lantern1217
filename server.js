@@ -9,6 +9,7 @@ const express = require('express');
 const session = require('express-session');
 const { DatabaseSync } = require('node:sqlite');
 const multer = require('multer');
+const ffprobeStatic = (() => { try { return require('ffprobe-static'); } catch { return null; } })();
 const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 
@@ -16,6 +17,9 @@ const app = express();
 const hlsOrigin = (() => { try { return new URL(process.env.HLS_BASE_URL || 'http://localhost:8888').origin; } catch { return 'http://localhost:8888'; } })();
 const PORT = Number(process.env.PORT || 3000);
 const maxUploadBytes = Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024);
+const maxVideoDurationSeconds = 30 * 60;
+const MIN_LIVE_FOLLOWERS = 100;
+const ffprobeBinary = process.env.FFPROBE_PATH || ffprobeStatic?.path || 'ffprobe';
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, '.data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -278,7 +282,18 @@ function isAdmin(userId) {
 function publicOrigin(req) {
   return (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 }
-function hlsBase() { return (process.env.HLS_BASE_URL || 'http://localhost:8888').replace(/\/$/, ''); }
+function mediaServerConfig() {
+  const production = process.env.NODE_ENV === 'production';
+  const rtmpServer = String(process.env.RTMP_SERVER_URL || (production ? '' : 'rtmp://localhost:1935')).trim().replace(/\/$/, '');
+  const playbackBase = String(process.env.HLS_BASE_URL || (production ? '' : 'http://localhost:8888')).trim().replace(/\/$/, '');
+  let validRtmp = false;
+  let validHls = false;
+  try { const u = new URL(rtmpServer); validRtmp = ['rtmp:', 'rtmps:'].includes(u.protocol) && Boolean(u.hostname); } catch {}
+  try { const u = new URL(playbackBase); validHls = ['http:', 'https:'].includes(u.protocol) && Boolean(u.hostname); } catch {}
+  const configured = validRtmp && validHls && (!production || (Boolean(process.env.RTMP_SERVER_URL?.trim()) && Boolean(process.env.HLS_BASE_URL?.trim())));
+  return { configured, rtmpServer, playbackBase };
+}
+function hlsBase() { return mediaServerConfig().playbackBase || 'http://localhost:8888'; }
 
 // Health check is deliberately unauthenticated for local orchestration.
 app.get('/api/health', (req, res) => res.json({ ok: true, service: 'lantern-roblox-live', time: new Date().toISOString() }));
@@ -290,29 +305,66 @@ app.get('/api/bootstrap', (req, res) => {
     robloxRedirectUri: robloxRedirectUri(req),
     robloxPlaceId: process.env.ROBLOX_PLACE_ID || null,
     isAdmin: Boolean(req.session.userId && isAdmin(req.session.userId)),
-    streamConfigured: true,
+    streamConfigured: mediaServerConfig().configured,
+    obsConfigured: mediaServerConfig().configured,
+    minLiveFollowers: MIN_LIVE_FOLLOWERS,
     maxLiveViewers: Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3)),
-    maxUploadBytes: maxUploadBytes
+    maxUploadBytes: maxUploadBytes,
+    maxVideoDurationSeconds: maxVideoDurationSeconds
   });
 });
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+function oauthFailurePage(res, { title = 'Roblox 로그인에 실패했어요', message = 'Roblox 계정 연결을 완료하지 못했습니다.', code = '', detail = '' } = {}, status = 502) {
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const safeCode = escapeHtml(code);
+  const safeDetail = escapeHtml(detail);
+  return res.status(status).type('html').send(`<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090a12"><title>${safeTitle} · LANTERN</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -10%,#28204c 0,transparent 48%),#090a12;color:#f5f6fb;font:15px/1.7 system-ui,-apple-system,"Noto Sans KR",sans-serif;display:grid;place-items:center;padding:24px}.card{width:min(100%,650px);padding:36px;border:1px solid #353047;border-radius:24px;background:rgba(18,19,31,.96);box-shadow:0 28px 90px #0008}.brand{font-size:13px;font-weight:800;letter-spacing:3px;color:#b7a3ff}.mark{width:54px;height:54px;border-radius:17px;display:grid;place-items:center;background:linear-gradient(140deg,#9b7aff,#5948c9);font-size:29px;margin:26px 0 18px;box-shadow:0 12px 35px #7656ff55}h1{font-size:27px;line-height:1.3;margin:0 0 12px}p{color:#b7b8c9;margin:0 0 18px}.hint{border:1px solid #4c426d;background:#211d35;border-radius:13px;padding:16px;margin:20px 0;color:#e2dcff}.code{font:12px ui-monospace,monospace;color:#a99aff;overflow-wrap:anywhere}.detail{font-size:13px;color:#9295a9;overflow-wrap:anywhere}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}a{display:inline-flex;text-decoration:none;border-radius:12px;padding:11px 17px;font-weight:700}.primary{background:linear-gradient(110deg,#8d6aff,#6c61e9);color:white}.secondary{border:1px solid #48465a;color:#dedaf0}.foot{font-size:12px;color:#777a91;margin-top:26px}
+</style></head><body><main class="card"><div class="brand">✦ LANTERN : ROBLOX LIVE</div><div class="mark">!</div><h1>${safeTitle}</h1><p>${safeMessage}</p>
+<div class="hint">${safeCode ? `<strong>오류 코드</strong><div class="code">${safeCode}</div>` : ''}${safeDetail ? `<div class="detail" style="margin-top:8px">${safeDetail}</div>` : ''}</div>
+<p>문제는 계정 비밀번호가 아니라 앱 권한 또는 OAuth 설정에서 발생했을 수 있습니다.</p>
+<div class="actions"><a class="primary" href="/">LANTERN 홈으로</a><a class="secondary" href="/auth/roblox">다시 로그인</a></div><div class="foot">계정 비밀번호나 보안 쿠키를 LANTERN에 입력하지 마세요.</div></main></body></html>`);
+}
+async function readOAuthProviderResponse(response) {
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { error_description: raw.slice(0, 500) }; }
+  return data;
+}
+function explainOAuthProviderError(errorCode, description) {
+  const code = String(errorCode || '').toLowerCase();
+  if (code === 'invalid_client' || code === 'unauthorized_client') return 'Roblox가 앱 인증 정보를 거절했습니다. Creator Hub의 Client ID와 해당 앱의 Client Secret이 Render에 정확히 등록되어 있는지 확인하세요.';
+  if (code === 'invalid_grant') return '인증 코드가 만료되었거나 이미 사용되었거나 PKCE 검증에 실패했습니다. 로그인을 처음부터 다시 시작하고 Redirect URL이 정확히 일치하는지 확인하세요.';
+  if (code === 'invalid_scope') return 'Creator Hub 앱의 Permission Scopes에서 openid와 profile을 허용해야 합니다. profile을 사용하려면 openid도 선택해야 합니다.';
+  if (code === 'access_denied') return 'Roblox 계정에서 앱 권한 승인이 취소되었습니다. 동의 화면에서 필요한 권한을 승인해 주세요.';
+  return description || 'Roblox 인증 서버가 요청을 거절했습니다. 앱 권한, Client ID/Secret, Redirect URL을 확인하세요.';
+}
+
 // Roblox OAuth authorization-code flow with state + PKCE.
-app.get('/auth/roblox', authLimiter, (req, res) => {
-  if (!isConfigured()) return res.status(503).send('Roblox OAuth Client ID가 아직 설정되지 않았습니다. Creator Hub에서 앱을 등록한 뒤 ROBLOX_CLIENT_ID를 서버 환경 변수에 입력하세요. PKCE 공개 클라이언트는 Client Secret 없이 사용할 수 있습니다.');
+app.get('/auth/roblox', authLimiter, async (req, res) => {
+  if (!isConfigured()) return oauthFailurePage(res, { title: 'Roblox 연결 설정이 필요해요', message: '서버에 Roblox Client ID가 등록되어 있지 않습니다.', code: 'ROBLOX_CLIENT_ID' }, 503);
   const verifier = crypto.randomBytes(32).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
   const state = crypto.randomBytes(24).toString('hex');
   const redirectUri = robloxRedirectUri(req);
   req.session.oauth = { verifier, state, redirectUri, createdAt: Date.now() };
+  try {
+    await new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+  } catch (err) {
+    console.error('Roblox OAuth session save failed:', err.message);
+    return oauthFailurePage(res, { title: '로그인 준비에 실패했어요', message: '브라우저 세션을 저장하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.' }, 500);
+  }
   const url = new URL('https://apis.roblox.com/oauth/v1/authorize');
   url.search = new URLSearchParams({
-    client_id: process.env.ROBLOX_CLIENT_ID,
-    redirect_uri: redirectUri,
-    scope: 'openid profile',
-    response_type: 'code',
-    state,
-    code_challenge: challenge,
-    code_challenge_method: 'S256'
+    client_id: String(process.env.ROBLOX_CLIENT_ID).trim(), redirect_uri: redirectUri,
+    scope: 'openid profile', response_type: 'code', state,
+    code_challenge: challenge, code_challenge_method: 'S256'
   }).toString();
   res.redirect(url.toString());
 });
@@ -320,44 +372,48 @@ app.get('/auth/roblox', authLimiter, (req, res) => {
 app.get('/auth/roblox/callback', authLimiter, async (req, res) => {
   const oauth = req.session.oauth;
   delete req.session.oauth;
-  if (!oauth || Date.now() - oauth.createdAt > 10 * 60_000 || req.query.state !== oauth.state || typeof req.query.code !== 'string') {
-    return res.status(400).send('Roblox 로그인 확인에 실패했습니다. 다시 시도해 주세요.');
+  if (req.query.error) {
+    const errorCode = cleanText(req.query.error, 100);
+    const description = cleanText(req.query.error_description, 400);
+    console.error('Roblox OAuth authorization rejected:', { code: errorCode, description });
+    return oauthFailurePage(res, { title: 'Roblox가 앱 권한을 거절했어요', message: explainOAuthProviderError(errorCode, description), code: errorCode, detail: description }, 400);
   }
+  const age = oauth ? Date.now() - Number(oauth.createdAt || 0) : null;
+  const hasCode = typeof req.query.code === 'string' && req.query.code.length > 0;
+  const stateMatches = Boolean(oauth && typeof req.query.state === 'string' && req.query.state === oauth.state);
+  if (!oauth || age > 10 * 60_000 || !stateMatches || !hasCode) {
+    console.error('Roblox OAuth callback validation failed:', { hasSession: Boolean(oauth), hasState: Boolean(req.query.state), stateMatches, hasCode, ageMs: age });
+    return oauthFailurePage(res, { title: '로그인 세션을 확인하지 못했어요', message: 'Roblox 인증이 시작된 브라우저 세션과 돌아온 세션이 일치하지 않습니다. 새 탭에서 다시 로그인해 주세요.', code: 'OAUTH_STATE_MISMATCH' }, 400);
+  }
+
   try {
-    const form = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code: req.query.code,
-      redirect_uri: oauth.redirectUri || robloxRedirectUri(req),
-      code_verifier: oauth.verifier
-    });
-    const tokenHeaders = { 'Content-Type': 'application/x-www-form-urlencoded' };
+    const clientId = String(process.env.ROBLOX_CLIENT_ID || '').trim();
     const clientSecret = String(process.env.ROBLOX_CLIENT_SECRET || '').trim();
-    if (clientSecret) {
-      // Confidential client: keep the secret exclusively on the server.
-      const basic = Buffer.from(`${process.env.ROBLOX_CLIENT_ID}:${clientSecret}`).toString('base64');
-      tokenHeaders.Authorization = `Basic ${basic}`;
-    } else {
-      // Public PKCE client: client_id + code_verifier; no client secret is sent.
-      form.set('client_id', process.env.ROBLOX_CLIENT_ID);
-    }
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: req.query.code, client_id: clientId, redirect_uri: oauth.redirectUri || robloxRedirectUri(req), code_verifier: oauth.verifier });
+    if (clientSecret) form.set('client_secret', clientSecret);
     const tokenResponse = await fetch('https://apis.roblox.com/oauth/v1/token', {
-      method: 'POST',
-      headers: tokenHeaders,
-      body: form,
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form,
       signal: AbortSignal.timeout(12_000)
     });
-    if (!tokenResponse.ok) throw new Error(`Token exchange failed (${tokenResponse.status})`);
-    const tokenData = await tokenResponse.json();
-    const infoResponse = await fetch('https://apis.roblox.com/oauth/v1/userinfo', {
-      headers: { Authorization: `Bearer ${tokenData.access_token}` },
-      signal: AbortSignal.timeout(12_000)
-    });
-    if (!infoResponse.ok) throw new Error(`Roblox userinfo failed (${infoResponse.status})`);
-    const info = await infoResponse.json();
-    if (!/^\d+$/.test(String(info.sub || ''))) throw new Error('Roblox user ID가 응답에 없습니다.');
+    const tokenData = await readOAuthProviderResponse(tokenResponse);
+    if (!tokenResponse.ok) {
+      const providerCode = cleanText(tokenData.error || `HTTP_${tokenResponse.status}`, 100);
+      const providerDescription = cleanText(tokenData.error_description || tokenData.message || '', 500);
+      console.error('Roblox OAuth token exchange rejected:', { status: tokenResponse.status, code: providerCode, description: providerDescription, secretConfigured: Boolean(clientSecret), redirectUri: oauth.redirectUri });
+      return oauthFailurePage(res, { title: 'Roblox 토큰 교환에 실패했어요', message: explainOAuthProviderError(providerCode, providerDescription), code: `${tokenResponse.status} · ${providerCode}`, detail: providerDescription }, 502);
+    }
+    if (!tokenData.access_token) throw new Error('Roblox token response did not include access_token.');
+    const infoResponse = await fetch('https://apis.roblox.com/oauth/v1/userinfo', { headers: { Authorization: `Bearer ${tokenData.access_token}` }, signal: AbortSignal.timeout(12_000) });
+    const info = await readOAuthProviderResponse(infoResponse);
+    if (!infoResponse.ok) {
+      const providerCode = cleanText(info.error || `HTTP_${infoResponse.status}`, 100);
+      const providerDescription = cleanText(info.error_description || info.message || '', 500);
+      console.error('Roblox OAuth userinfo rejected:', { status: infoResponse.status, code: providerCode, description: providerDescription });
+      return oauthFailurePage(res, { title: 'Roblox 프로필을 가져오지 못했어요', message: '계정 인증은 진행됐지만 Roblox 프로필 조회가 거절되었습니다. 앱에 openid와 profile 권한이 설정되어 있는지 확인하세요.', code: `${infoResponse.status} · ${providerCode}`, detail: providerDescription }, 502);
+    }
+    if (!/^\d+$/.test(String(info.sub || ''))) throw new Error('Roblox user ID가 응답에 없습니다. Creator Hub에서 openid 권한을 선택했는지 확인하세요.');
     const user = {
-      user_id: String(info.sub),
-      username: cleanText(info.preferred_username || info.nickname || info.name || `Roblox${info.sub}`, 40),
+      user_id: String(info.sub), username: cleanText(info.preferred_username || info.nickname || info.name || `Roblox${info.sub}`, 40),
       display_name: cleanText(info.name || info.nickname || info.preferred_username || 'Roblox Creator', 60),
       profile_url: `https://www.roblox.com/users/${encodeURIComponent(info.sub)}/profile`,
       avatar_url: typeof info.picture === 'string' ? info.picture : null
@@ -369,10 +425,11 @@ app.get('/auth/roblox/callback', authLimiter, async (req, res) => {
     await new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
     req.session.userId = user.user_id;
     ensureCsrf(req);
+    await new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
     res.redirect('/?login=success');
   } catch (err) {
-    console.error('Roblox OAuth error:', err.message);
-    res.status(502).send('Roblox 로그인 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    console.error('Roblox OAuth callback processing failed:', err.message);
+    return oauthFailurePage(res, { title: 'Roblox 로그인 처리에 실패했어요', message: '인증 정보를 처리하는 중 문제가 발생했습니다. 아래 오류 코드를 확인하세요.', code: 'OAUTH_CALLBACK_FAILED', detail: cleanText(err.message, 400) }, 502);
   }
 });
 
@@ -385,19 +442,27 @@ app.post('/auth/logout', requireAuth, requireCsrf, (req, res) => {
 });
 
 const followerCache = new Map();
-async function getFollowerCount(userId) {
+async function getFollowerCount(userId, { forceRefresh = false } = {}) {
   const cached = followerCache.get(String(userId));
-  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.count;
+  if (!forceRefresh && cached && Date.now() - cached.at < 60_000) return cached.count;
   try {
     const response = await fetch(`https://friends.roblox.com/v1/users/${encodeURIComponent(userId)}/followers/count`, { signal: AbortSignal.timeout(5_000) });
-    if (!response.ok) return cached?.count ?? null;
+    if (!response.ok) return forceRefresh ? null : (cached && Date.now() - cached.at < 5 * 60_000 ? cached.count : null);
     const json = await response.json();
     const count = Number(json.count);
     if (!Number.isFinite(count)) return null;
     followerCache.set(String(userId), { count, at: Date.now() });
     return count;
-  } catch { return cached?.count ?? null; }
+  } catch { return forceRefresh ? null : (cached && Date.now() - cached.at < 5 * 60_000 ? cached.count : null); }
 }
+
+app.get('/api/me/live-eligibility', requireAuth, async (req, res) => {
+  const followersCount = await getFollowerCount(req.session.userId);
+  if (followersCount === null) {
+    return res.status(503).json({ eligible: false, followersCount: null, requiredFollowers: MIN_LIVE_FOLLOWERS, error: 'Roblox 팔로워 수를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.' });
+  }
+  res.json({ eligible: followersCount >= MIN_LIVE_FOLLOWERS, followersCount, requiredFollowers: MIN_LIVE_FOLLOWERS });
+});
 
 app.get('/api/creators', async (req, res) => {
   const q = cleanText(req.query.q, 80);
@@ -463,12 +528,56 @@ const upload = multer({
   limits: { fileSize: maxUploadBytes, files: 1, fields: 8 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    const allowedMime = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska', 'video/matroska', 'video/x-flv', 'video/mp2t', 'video/x-msvideo', 'application/octet-stream', 'application/x-matroska'];
+    const allowedMime = ['video/mp4', 'video/x-m4v', 'video/webm', 'video/quicktime', 'video/x-matroska', 'video/matroska', 'video/x-flv', 'video/mp2t', 'video/x-msvideo', 'application/octet-stream', 'application/x-matroska'];
     const normalizedMime = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
     const allowed = allowedVideoTypes.has(ext) && (allowedMime.includes(normalizedMime) || normalizedMime === '');
-    cb(allowed ? null : new Error('지원하는 동영상 형식은 MP4, WebM, MOV, MKV, FLV, TS, AVI입니다.'), allowed);
+    cb(allowed ? null : new Error('지원하는 동영상 형식은 MP4, M4V, WebM, MOV, MKV, FLV, TS, AVI입니다.'), allowed);
   }
 });
+
+function probeVideoDuration(inputPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffprobeBinary, [
+      '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration',
+      '-of', 'json', inputPath
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      reject(Object.assign(new Error('동영상 길이를 확인하는 시간이 초과되었습니다.'), { code: 'FFPROBE_TIMEOUT' }));
+    }, 20_000);
+    child.stdout.on('data', chunk => { stdout = (stdout + chunk.toString()).slice(0, 256_000); });
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4_000); });
+    child.once('error', error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once('close', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (code !== 0) return reject(new Error(stderr || '동영상 파일의 길이를 확인할 수 없습니다.'));
+      try {
+        const metadata = JSON.parse(stdout);
+        const formatDuration = Number(metadata.format?.duration);
+        const streamDurations = (metadata.streams || []).map(stream => Number(stream.duration)).filter(Number.isFinite);
+        const duration = Number.isFinite(formatDuration) && formatDuration > 0
+          ? formatDuration
+          : Math.max(0, ...streamDurations);
+        if (!Number.isFinite(duration) || duration <= 0) return reject(new Error('동영상 길이 정보를 읽을 수 없습니다. 파일이 손상되지 않았는지 확인해 주세요.'));
+        resolve(duration);
+      } catch (error) {
+        reject(error instanceof SyntaxError ? new Error('동영상 정보를 읽을 수 없습니다. 파일을 확인해 주세요.') : error);
+      }
+    });
+  });
+}
 
 function runFfmpegTranscode(inputPath, outputPath) {
   return new Promise((resolve, reject) => {
@@ -498,6 +607,21 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   if (!title) {
     fs.unlink(req.file.path, () => {});
     return res.status(400).json({ error: '영상 제목을 입력하세요.' });
+  }
+
+  let durationSeconds;
+  try {
+    durationSeconds = await probeVideoDuration(req.file.path);
+  } catch (error) {
+    fs.unlink(req.file.path, () => {});
+    if (error.code === 'ENOENT') {
+      return res.status(503).json({ error: '서버의 동영상 검사 도구가 준비되지 않았습니다. 운영자에게 알려 주세요.' });
+    }
+    return res.status(415).json({ error: error.code === 'FFPROBE_TIMEOUT' ? error.message : '동영상 파일을 읽을 수 없습니다. 정상적인 MP4, M4V, WebM 또는 MOV 파일인지 확인해 주세요.' });
+  }
+  if (durationSeconds > maxVideoDurationSeconds) {
+    fs.unlink(req.file.path, () => {});
+    return res.status(400).json({ error: '영상 길이는 최대 30분까지 업로드할 수 있습니다.' });
   }
 
   let finalFile = req.file;
@@ -568,7 +692,7 @@ app.get('/api/live', (req, res) => {
   res.json({ items: rows.map(l => ({
     id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport,
     viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
-    hlsUrl: l.transport === 'rtmp' ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
+    hlsUrl: l.transport === 'rtmp' && mediaServerConfig().configured ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
     creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url }
   })) });
 });
@@ -579,11 +703,22 @@ app.get('/api/me/live', requireAuth, (req, res) => {
   res.json({ live: live || null });
 });
 
-app.post('/api/live', requireAuth, requireCsrf, (req, res) => {
+app.post('/api/live', requireAuth, requireCsrf, async (req, res) => {
   const title = cleanText(req.body.title, 100);
   const description = cleanText(req.body.description, 700);
   const transport = req.body.transport === 'webrtc' ? 'webrtc' : 'rtmp';
   if (!title) return res.status(400).json({ error: '방송 제목을 입력하세요.' });
+
+  // The 100-follower rule is enforced server-side for both browser and OBS broadcasts.
+  const followersCount = await getFollowerCount(req.session.userId, { forceRefresh: true });
+  if (followersCount === null) return res.status(503).json({ error: 'Roblox 팔로워 수를 확인할 수 없어 방송을 시작할 수 없습니다. 잠시 후 다시 시도해 주세요.' });
+  if (followersCount < MIN_LIVE_FOLLOWERS) {
+    return res.status(403).json({ error: `라이브 방송은 Roblox 팔로워 ${MIN_LIVE_FOLLOWERS}명 이상부터 가능합니다. 현재 ${followersCount.toLocaleString()}명입니다.`, followersCount, requiredFollowers: MIN_LIVE_FOLLOWERS });
+  }
+  const mediaConfig = mediaServerConfig();
+  if (transport === 'rtmp' && !mediaConfig.configured) {
+    return res.status(503).json({ error: 'OBS 방송 서버가 아직 연결되지 않았습니다. 운영용 MediaMTX 서버의 RTMP_SERVER_URL과 HLS_BASE_URL을 Render 환경 변수에 먼저 설정해야 합니다.' });
+  }
   const active = db.prepare("SELECT id FROM lives WHERE creator_id=? AND status IN ('starting','live')").get(req.session.userId);
   if (active) return res.status(409).json({ error: '이미 진행 중인 방송이 있습니다. 먼저 방송을 종료하세요.' });
   const id = makeId(10);
@@ -596,9 +731,9 @@ app.post('/api/live', requireAuth, requireCsrf, (req, res) => {
   }
   res.status(201).json({
     ok: true, id, title, transport,
-    rtmpServer: process.env.RTMP_SERVER_URL || 'rtmp://localhost:1935',
+    rtmpServer: mediaConfig.rtmpServer,
     streamKey: `${streamPath}?user=lantern&pass=${publishKey}`,
-    playbackUrl: `${hlsBase()}/${streamPath}/index.m3u8`,
+    playbackUrl: `${mediaConfig.playbackBase}/${streamPath}/index.m3u8`,
     warning: '스트림 키는 비밀번호와 같습니다. 누구에게도 공개하지 마세요.'
   });
 });
@@ -634,7 +769,10 @@ function pruneLiveSignals(liveId) {
 
 // Browser-native live sessions: only signaling passes through this server.
 // Audio/video uses direct WebRTC peer-to-peer connections (no server transcoding).
-app.post('/api/live/:id/start', requireAuth, requireCsrf, (req, res) => {
+app.post('/api/live/:id/start', requireAuth, requireCsrf, async (req, res) => {
+  const followersCount = await getFollowerCount(req.session.userId, { forceRefresh: true });
+  if (followersCount === null) return res.status(503).json({ error: 'Roblox 팔로워 수를 확인할 수 없어 방송을 시작할 수 없습니다.' });
+  if (followersCount < MIN_LIVE_FOLLOWERS) return res.status(403).json({ error: `라이브 방송은 Roblox 팔로워 ${MIN_LIVE_FOLLOWERS}명 이상부터 가능합니다. 현재 ${followersCount.toLocaleString()}명입니다.` });
   const result = db.prepare("UPDATE lives SET status='live', last_heartbeat_at=datetime('now') WHERE id=? AND creator_id=? AND transport='webrtc' AND status IN ('starting','live')").run(req.params.id, req.session.userId);
   if (!result.changes) return res.status(404).json({ error: '시작 대기 중인 사이트 방송을 찾지 못했습니다.' });
   res.json({ ok: true, iceServers: getIceServers() });
@@ -746,7 +884,7 @@ app.post('/api/live/:id/end', requireAuth, requireCsrf, (req, res) => {
 // MediaMTX calls this endpoint for each publish/read authorization request.
 // Publish: path is public live/<id>, credentials are user=lantern and pass=<secret>.
 // Read: only an active public stream is allowed.
-app.post('/api/internal/mediamtx-auth', (req, res) => {
+app.post('/api/internal/mediamtx-auth', async (req, res) => {
   const payload = req.body || {};
   const action = String(payload.action || '');
   const streamPath = String(payload.path || '').replace(/^\/+|\/+$/g, '');
@@ -755,7 +893,9 @@ app.post('/api/internal/mediamtx-auth', (req, res) => {
   const live = db.prepare('SELECT * FROM lives WHERE id=?').get(liveId);
   if (!live) return res.sendStatus(401);
   if (action === 'publish') {
-    const ok = payload.user === 'lantern' && typeof payload.password === 'string' && sha256(payload.password) === live.publish_key_hash && live.status !== 'ended';
+    const followersCount = await getFollowerCount(live.creator_id, { forceRefresh: true });
+    const eligible = followersCount !== null && followersCount >= MIN_LIVE_FOLLOWERS;
+    const ok = eligible && payload.user === 'lantern' && typeof payload.password === 'string' && sha256(payload.password) === live.publish_key_hash && live.status !== 'ended';
     if (!ok) return res.sendStatus(401);
     db.prepare("UPDATE lives SET status='live' WHERE id=? AND status='starting'").run(liveId);
     return res.sendStatus(200);
