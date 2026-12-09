@@ -154,3 +154,14 @@ html{background:#0f0f0f}body.yt-shell{background:#0f0f0f;color:#f1f1f1;font-fami
 }
 
 .storage-warning{max-width:760px;margin:0 auto 12px;padding:10px 13px;border:1px solid #6a5228;border-radius:9px;background:#241d12;color:#f0d5a1;font-size:11px;line-height:1.6}.storage-warning code{color:#ffe3a8;overflow-wrap:anywhere}
+
+/* Floating live-chat overlay, shown over the Roblox gameplay in the LANTERN player. */
+.live-video-stage{position:relative;width:100%;aspect-ratio:16/9;max-height:60vh;margin:15px 0;background:#000;border-radius:13px;overflow:hidden}
+.live-video-stage .video-player{display:block;width:100%;height:100%;max-height:none;aspect-ratio:auto;object-fit:contain;margin:0;border-radius:0}
+.live-chat-overlay{position:absolute;z-index:5;left:clamp(10px,2.2%,22px);bottom:clamp(38px,7%,58px);display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:7px;width:min(76%,680px);max-height:76%;overflow:hidden;pointer-events:none}
+.live-floating-message{max-width:100%;padding:8px 12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(7,9,15,.76);box-shadow:0 5px 22px rgba(0,0,0,.36);backdrop-filter:blur(5px);animation:liveChatEnter .22s ease both,liveChatLeave .45s ease 7.35s forwards;overflow-wrap:anywhere}
+.live-floating-message strong{display:block;margin:0 0 2px;color:#c5b2ff;font-size:clamp(10px,1.25vw,13px);font-weight:800;line-height:1.3}
+.live-floating-message span{display:block;color:#fff;font-size:clamp(11px,1.35vw,15px);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+@keyframes liveChatEnter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes liveChatLeave{to{opacity:0;transform:translateY(-8px)}}
+@media(max-width:560px){.live-video-stage{max-height:42vh}.live-chat-overlay{width:88%;bottom:36px;gap:5px}.live-floating-message{padding:6px 9px}}

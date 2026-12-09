@@ -2,10 +2,12 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v1.1.0**입니다. (세로형 Moments 피드, 댓글/반응/팔로우, OBS 스트림 키 및 MediaMTX RTMP/HLS 연동)
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 통합 패키지 버전은 **v1.2.0**입니다. (OBS 없이 Roblox 게임 창을 브라우저에서 직접 송출하고, 시청자 채팅을 방송 플레이어의 게임 화면 위에 표시하는 라이브 오버레이 포함)
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
-- 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
+- 웹사이트에서 바로 카메라/마이크 또는 Roblox 게임 창을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
+- 실시간 채팅 메시지를 LANTERN 시청 플레이어의 Roblox 게임 영상 위에 오버레이로 표시 (약 8초 후 자연스럽게 사라짐)
+- 방송자 화면 미리보기에도 동일한 채팅 오버레이를 표시하며, 시청자는 영상 위 오버레이와 별도 채팅 패널을 함께 볼 수 있음
 - WebRTC 신호 서버, 방송자 하트비트, 시청자 참여/퇴장 및 기본 3명 시청 제한
 - LANTERN에서 OBS 스트림 키 즉시 발급/재발급, 기존 방송 세션의 OBS RTMP 전환, MediaMTX RTMP → HLS 경로
 - Roblox 사용자 ID 기반 크리에이터 채널

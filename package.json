@@ -1,8 +1,8 @@
 {
   "name": "lantern-roblox-live",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "LANTERN : Roblox Live - OBS RTMP stream-key broadcasting, Shorts-style Moments feed, Roblox-connected comments and live community platform",
+  "description": "LANTERN : Roblox Live - OBS-free browser screen broadcasting with live chat overlay shown over gameplay in the LANTERN player, Shorts-style Moments and Roblox-connected community features",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
