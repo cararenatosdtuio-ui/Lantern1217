@@ -61,3 +61,11 @@
 - Enforced a 30-minute maximum in both the browser UI and server-side media probe.
 - Added server-side duration inspection with a bundled ffprobe binary; invalid/unreadable or overlength uploads are rejected before moderation.
 - Kept the existing upload byte limit independent from the 30-minute duration rule.
+
+## v0.6.9 - Creator Create Menu and Channel Announcements
+
+- Clicking the top-level Create button opens a three-choice creator menu: video upload, channel announcement, and live setup/start.
+- Video upload reuses the existing device file picker and Moments upload flow.
+- Channel announcements can be created, displayed publicly on the creator's channel, and deleted by their author.
+- Announcement writes require Roblox authentication, CSRF protection, and rate limiting.
+- Live setup reuses the existing Roblox 100-follower eligibility verification and server-side checks.

@@ -59,7 +59,7 @@ try {
         if ($diffExit -eq 1) {
             Invoke-Git -GitArgs @('config', 'user.name', 'LANTERN Project Publisher')
             Invoke-Git -GitArgs @('config', 'user.email', 'lantern-project-publisher@users.noreply.github.com')
-            Invoke-Git -GitArgs @('commit', '-m', 'Update LANTERN OBS streaming and 100-follower gate')
+            Invoke-Git -GitArgs @('commit', '-m', 'Add LANTERN creator menu and channel announcements')
         } elseif ($diffExit -eq 0) {
             Write-Host 'No file changes detected; the remote branch already matches this package.'
         } else {

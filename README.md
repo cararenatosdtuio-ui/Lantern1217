@@ -2,7 +2,7 @@
 
 <p align="center"><img src="public/icons/lantern-512.png" width="128" alt="LANTERN icon"></p>
 
-Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 패키지 버전은 **v0.6.8**입니다.
+Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실행 가능한 MVP 프로젝트입니다. 현재 패키지 버전은 **v0.6.9**입니다.
 
 - Roblox OAuth 2.0 로그인 (Authorization Code + PKCE)
 - 웹사이트에서 바로 카메라/마이크 또는 PC 화면을 방송하는 WebRTC 라이브 (별도 OBS 없이 시작)
@@ -14,6 +14,8 @@ Roblox 크리에이터를 위한 웹 기반 라이브·Moments 플랫폼의 실�
 - YouTube 스타일의 동영상 탐색 UI: 고정 검색창, 좌측 사이드바, 카테고리 필터, 영상/라이브 카드, 통합 검색 결과
 - Roblox 공식 프로필로 이동하는 실제 팔로우 링크
 - Moments 동영상 업로드(기기 파일 선택), 검토 대기, 승인 후 공개 (Roblox 캡처 / OBS / 외부 영상 편집 프로그램)
+- 상단 만들기 메뉴에서 영상 업로드, 채널 공지, 라이브 설정 및 시작 중 작업 선택
+- 채널 공지 작성/삭제 및 크리에이터 채널 페이지 공개 표시 (Roblox 로그인, CSRF 보호, 게시 속도 제한)
 - MP4·M4V·WebM·MOV 영상 업로드는 최대 30분까지 허용하며 브라우저와 서버에서 모두 길이를 검사
 - 플랫폼 내 브라우저 영상 편집기: 구간 자르기, 16:9·9:16·1:1·원본 비율, 배속, 음소거, 텍스트 오버레이, WebM 내보내기
 - OBS 녹화 포맷: MP4·M4V·MOV·WebM 직접 업로드, MKV·FLV·TS·AVI는 FFmpeg로 MP4 변환 (Docker 이미지에 FFmpeg 포함)

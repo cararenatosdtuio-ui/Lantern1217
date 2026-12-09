@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS comments (
   body TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS channel_announcements (
+  id TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS lives (
   id TEXT PRIMARY KEY,
   creator_id TEXT NOT NULL REFERENCES users(user_id),
@@ -153,6 +160,7 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE INDEX IF NOT EXISTS idx_videos_status_created ON videos(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_lives_status_created ON lives(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_comments_video_created ON comments(video_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_channel_announcements_creator_created ON channel_announcements(creator_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_live_messages_live_created ON live_messages(live_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_live_signals_target ON live_signals(live_id, to_user_id, id);
 CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers(live_id, last_seen_at);
@@ -240,6 +248,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'] }));
 const apiLimiter = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false });
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 15, standardHeaders: 'draft-7', legacyHeaders: false });
 const uploadLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 6, standardHeaders: 'draft-7', legacyHeaders: false });
+const announcementLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false });
 const supportLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 app.use('/api', apiLimiter);
 
@@ -480,7 +489,25 @@ app.get('/api/creators/:id', async (req, res) => {
   if (!user) return res.status(404).json({ error: '아직 LANTERN LIVE에 가입하지 않은 크리에이터입니다.' });
   const videos = db.prepare(`SELECT id, title, description, source, created_at, size_bytes FROM videos WHERE creator_id = ? AND status = 'approved' ORDER BY created_at DESC LIMIT 24`).all(user.user_id);
   const lives = db.prepare(`SELECT id, title, description, created_at FROM lives WHERE creator_id = ? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 5`).all(user.user_id);
-  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id) }, videos, lives });
+  const announcements = db.prepare(`SELECT id, title, body, created_at FROM channel_announcements WHERE creator_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.user_id);
+  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id) }, videos, lives, announcements });
+});
+
+app.post('/api/channel-announcements', requireAuth, requireCsrf, announcementLimiter, (req, res) => {
+  const title = cleanText(req.body.title, 80);
+  const body = cleanText(req.body.body, 1200);
+  if (!title || !body) return res.status(400).json({ error: '공지 제목과 내용을 모두 입력하세요.' });
+  if (body.length < 2) return res.status(400).json({ error: '공지 내용은 2자 이상 입력하세요.' });
+  const id = makeId(12);
+  db.prepare('INSERT INTO channel_announcements (id, creator_id, title, body) VALUES (?, ?, ?, ?)').run(id, req.session.userId, title, body);
+  const announcement = db.prepare('SELECT id, title, body, created_at FROM channel_announcements WHERE id=?').get(id);
+  res.status(201).json({ ok: true, announcement });
+});
+
+app.delete('/api/channel-announcements/:id', requireAuth, requireCsrf, (req, res) => {
+  const result = db.prepare('DELETE FROM channel_announcements WHERE id=? AND creator_id=?').run(req.params.id, req.session.userId);
+  if (!result.changes) return res.status(404).json({ error: '삭제할 공지를 찾을 수 없습니다.' });
+  res.json({ ok: true });
 });
 
 app.get('/api/videos', (req, res) => {

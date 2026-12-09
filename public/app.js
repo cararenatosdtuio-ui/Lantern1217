@@ -140,15 +140,58 @@ async function openProfile(id) {
   try {
     const data = await api(`/api/creators/${encodeURIComponent(id)}`);
     const c = data.creator;
+    const announcements = Array.isArray(data.announcements) ? data.announcements : [];
+    const isOwnChannel = Boolean(state.user && String(state.user.userId) === String(c.userId));
     setPage('profile');
     $('#profileContent').innerHTML = `<div class="profile-cover"></div>
       <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
         <div class="profile-actions"><a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox에서 팔로우 ↗</a>${state.placeId ? `<a class="btn btn-primary" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
       <div class="profile-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
+      <section class="channel-announcements"><div class="section-heading"><div><div class="eyebrow">CREATOR UPDATES</div><h2>채널 공지</h2></div>${isOwnChannel ? '<button class="btn btn-outline" id="writeChannelAnnouncement">＋ 공지 작성</button>' : ''}</div>
+        <div class="channel-announcement-list">${announcements.length ? announcements.map(a => `<article class="channel-announcement-card"><div class="channel-announcement-head"><h3>${esc(a.title)}</h3><time class="channel-announcement-meta">${esc(a.created_at)}</time></div><p class="channel-announcement-body">${esc(a.body)}</p>${isOwnChannel ? `<div class="channel-announcement-actions"><button type="button" data-delete-announcement="${esc(a.id)}">공지 삭제</button></div>` : ''}</article>`).join('') : '<div class="empty-state">아직 등록된 채널 공지가 없습니다.</div>'}</div></section>
       <div class="section-heading"><div><div class="eyebrow">CHANNEL CONTENT</div><h2>Moments</h2></div></div>
       <div class="moment-grid">${data.videos.length ? data.videos.map(v => momentCard({ ...v, mediaUrl: `/media/${encodeURIComponent(v.id)}`, creator: c, likes: 0 })).join('') : '<div class="empty-state">아직 공개된 영상이 없습니다.</div>'}</div>
       <p class="moderation-note">Roblox 팔로우는 위 버튼을 눌러 Roblox 공식 프로필에서 직접 완료해야 합니다.</p>`;
+    $('#writeChannelAnnouncement')?.addEventListener('click', showAnnouncementComposer);
+    $$('[data-delete-announcement]').forEach(button => button.addEventListener('click', async () => {
+      if (!confirm('이 채널 공지를 삭제할까요?')) return;
+      try { await api(`/api/channel-announcements/${encodeURIComponent(button.dataset.deleteAnnouncement)}`, { method: 'DELETE' }); toast('채널 공지를 삭제했습니다.'); await openProfile(c.userId); }
+      catch (err) { toast(err.message, 'error'); }
+    }));
   } catch (err) { toast(err.message, 'error'); setPage('creators'); }
+}
+
+function showCreateMenu() {
+  showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>무엇을 만들까요?</h2><p class="modal-sub">게시할 콘텐츠나 방송 작업을 선택하세요.</p>
+    <div class="create-menu-options">
+      <button type="button" class="create-menu-option" id="chooseCreateUpload"><span class="create-menu-icon">⇧</span><span class="create-menu-copy"><strong>영상 업로드</strong><small>기기에 저장된 MP4 · M4V · WebM · MOV 영상을 선택해 게시</small></span><span class="create-menu-arrow">›</span></button>
+      <button type="button" class="create-menu-option" id="chooseCreateAnnouncement"><span class="create-menu-icon">▤</span><span class="create-menu-copy"><strong>채널 공지</strong><small>내 채널에 새 소식과 안내 글 게시</small></span><span class="create-menu-arrow">›</span></button>
+      <button type="button" class="create-menu-option" id="chooseCreateLive"><span class="create-menu-icon">●</span><span class="create-menu-copy"><strong>라이브 설정 및 시작</strong><small>방송 제목과 송출 방식 설정 · Roblox 팔로워 100명 이상</small></span><span class="create-menu-arrow">›</span></button>
+    </div>`);
+  $('#chooseCreateUpload').addEventListener('click', () => { closeModal(); showUpload(); });
+  $('#chooseCreateAnnouncement').addEventListener('click', () => { closeModal(); showAnnouncementComposer(); });
+  $('#chooseCreateLive').addEventListener('click', () => { closeModal(); showStudio(); });
+}
+
+function showAnnouncementComposer() {
+  if (!requireLogin('채널 공지를 작성하려면 Roblox 로그인하세요.')) return;
+  showModal(`<div class="eyebrow">CHANNEL ANNOUNCEMENT</div><h2>채널 공지 작성</h2><p class="modal-sub">공지 내용은 내 채널을 방문하는 모든 사람에게 공개됩니다. 개인정보나 다른 사람의 비밀번호 등 민감한 정보를 올리지 마세요.</p>
+    <form id="channelAnnouncementForm"><label class="form-label" for="announcementTitle">공지 제목</label><input class="field" id="announcementTitle" name="title" maxlength="80" required placeholder="예: 이번 주 방송 일정 안내">
+      <label class="form-label" for="announcementBody">공지 내용</label><textarea class="field" id="announcementBody" name="body" maxlength="1200" rows="6" required placeholder="시청자에게 전할 소식을 작성하세요."></textarea>
+      <p class="moderation-note"><span id="announcementCharCount">0</span> / 1,200자 · 게시 후 내 채널에 바로 표시됩니다.</p>
+      <div class="modal-actions"><button class="btn btn-primary" type="submit">공지 게시</button><button class="btn btn-outline" type="button" id="cancelAnnouncement">취소</button></div></form>`);
+  $('#announcementBody').addEventListener('input', event => { $('#announcementCharCount').textContent = String(event.target.value.length); });
+  $('#cancelAnnouncement').addEventListener('click', closeModal);
+  $('#channelAnnouncementForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const submit = event.currentTarget.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      await api('/api/channel-announcements', { method: 'POST', body: JSON.stringify(data) });
+      closeModal(); toast('채널 공지를 게시했습니다.'); await openProfile(state.user.userId);
+    } catch (err) { toast(err.message, 'error'); submit.disabled = false; }
+  });
 }
 
 function openLive(item) {
@@ -959,6 +1002,7 @@ async function init() {
     const action = event.target.closest('[data-action]'); if (action) {
       const name = action.dataset.action;
       if (name === 'studio') showStudio();
+      if (name === 'create-menu') showCreateMenu();
       if (name === 'upload') showUpload();
       if (name === 'channel') openChannel();
       if (name === 'following') showFollowingInfo();
