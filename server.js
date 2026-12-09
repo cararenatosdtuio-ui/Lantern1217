@@ -847,6 +847,26 @@ app.post('/api/live', requireAuth, requireCsrf, async (req, res) => {
   });
 });
 
+// Existing publish keys are stored as hashes and cannot be recovered. Let the
+// authenticated owner rotate the key and receive the replacement exactly once.
+app.post('/api/live/:id/stream-key', requireAuth, requireCsrf, (req, res) => {
+  const live = db.prepare('SELECT id, stream_path, transport, status FROM lives WHERE id=? AND creator_id=?').get(req.params.id, req.session.userId);
+  if (!live) return res.status(404).json({ error: '본인 방송 세션을 찾지 못했습니다.' });
+  if (live.transport !== 'rtmp') return res.status(400).json({ error: 'OBS 방송 세션에서만 스트림 키를 발급할 수 있습니다.' });
+  if (live.status === 'ended') return res.status(409).json({ error: '종료된 방송입니다. 새 방송을 만들어 주세요.' });
+  const mediaConfig = mediaServerConfig();
+  if (!mediaConfig.configured) return res.status(503).json({ error: 'OBS 미디어 서버 주소가 설정되지 않았습니다. Render의 RTMP_SERVER_URL과 HLS_BASE_URL 설정을 확인해 주세요.' });
+  const publishKey = crypto.randomBytes(24).toString('base64url');
+  db.prepare('UPDATE lives SET publish_key_hash=? WHERE id=? AND creator_id=?').run(sha256(publishKey), live.id, req.session.userId);
+  res.json({
+    ok: true,
+    rtmpServer: mediaConfig.rtmpServer,
+    streamKey: `${live.stream_path}?user=lantern&pass=${publishKey}`,
+    playbackUrl: `${mediaConfig.playbackBase}/${live.stream_path}/index.m3u8`,
+    warning: '기존 키는 더 이상 사용할 수 없습니다. OBS의 스트림 키를 새 값으로 바꾸고 송출을 다시 연결하세요.'
+  });
+});
+
 function expireStaleSiteLive(liveId) {
   const expired = db.prepare("SELECT id FROM lives WHERE id=? AND transport='webrtc' AND status='live' AND last_heartbeat_at < datetime('now','-45 seconds')").get(liveId);
   if (!expired) return false;

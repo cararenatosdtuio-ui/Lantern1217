@@ -611,8 +611,17 @@ async function showStudio() {
         $('#openEndLive').addEventListener('click', openEndConfirmation);
         $('#openLiveSettings').addEventListener('click', () => {
           if (!isObs) { openSiteBroadcastStudio({ ...current, maxViewers: state.maxLiveViewers }); return; }
-          showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>방송 설정</h2><p class="modal-sub"><strong>${esc(current.title)}</strong> · OBS 외부 송출</p><div class="stream-details"><p><strong>OBS 설정 경로</strong></p><ol class="steps"><li>OBS Studio를 열고 설정 → 방송으로 이동합니다.</li><li>서비스를 <strong>사용자 지정</strong>으로 설정합니다.</li><li>처음 방송을 만들 때 발급받은 서버 주소와 스트림 키가 OBS에 저장되어 있다면 그대로 사용합니다.</li><li>OBS에서 방송 시작을 누르면 LANTERN 라이브에 송출됩니다.</li></ol><p class="moderation-note">보안상 기존 스트림 키는 다시 표시하지 않습니다. 스트림 키를 잃어버렸다면 새 방송 세션을 만들어 새 키를 발급받아야 합니다.</p></div><div class="modal-actions"><button class="btn btn-primary" id="backLiveManager">확인</button></div>`);
+          showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>방송 설정</h2><p class="modal-sub"><strong>${esc(current.title)}</strong> · OBS 외부 송출</p><div class="stream-details"><p><strong>OBS 설정 경로</strong></p><ol class="steps"><li>OBS Studio를 열고 설정 → 방송으로 이동합니다.</li><li>서비스를 <strong>사용자 지정</strong>으로 설정합니다.</li><li>아래 버튼으로 새 스트림 키를 발급받아 서버 주소와 함께 OBS에 입력합니다.</li><li>OBS에서 방송 시작을 누르면 LANTERN 라이브에 송출됩니다.</li></ol><p class="moderation-note">기존 키는 보안상 복구할 수 없습니다. 새 키를 발급하면 이전 키는 즉시 무효화됩니다. 이미 송출 중이라면 새 키를 OBS에 입력한 뒤 송출을 다시 연결하세요.</p><button class="btn btn-primary" id="issueStreamKey">새 스트림 키 발급 / 보기</button></div><div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
           $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
+          $('#issueStreamKey').addEventListener('click', async () => {
+            const button = $('#issueStreamKey'); if (button) button.disabled = true;
+            try {
+              const keys = await api(`/api/live/${encodeURIComponent(current.id)}/stream-key`, { method: 'POST', body: '{}' });
+              showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 연결 정보</h2><p class="modal-sub">아래 정보를 OBS Studio → 설정 → 방송 → 서비스: 사용자 지정에 입력하세요.</p><div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="renewedRtmpServer">${esc(keys.rtmpServer)}</code><button data-copy="renewedRtmpServer">복사</button></div><label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="renewedStreamKey">${esc(keys.streamKey)}</code><button data-copy="renewedStreamKey">복사</button></div><label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(keys.playbackUrl)}</code></div></div><p class="moderation-note">${esc(keys.warning)} 스트림 키를 다른 사람에게 공유하지 마세요.</p><div class="modal-actions"><button class="btn btn-primary" id="keysDone">확인</button></div>`);
+              $$('[data-copy]').forEach(copyButton => copyButton.addEventListener('click', async () => { const value = $(`#${copyButton.dataset.copy}`).textContent; await navigator.clipboard.writeText(value); toast('복사했습니다.'); }));
+              $('#keysDone').addEventListener('click', () => showActiveLiveManager(current));
+            } catch (err) { toast(err.message, 'error'); if (button) button.disabled = false; }
+          });
         });
       };
       showActiveLiveManager(live);
