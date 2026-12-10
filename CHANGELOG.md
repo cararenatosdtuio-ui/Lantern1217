@@ -1,3 +1,11 @@
+
+## 1.5.0 — OBS RTMP broadcasting restored
+- Switched new live sessions to OBS Studio RTMP.
+- Restored per-live stream-key issuance and rotation.
+- Restored MediaMTX HTTP publish/read authentication.
+- Added HLS playback on the live viewer with Hls.js and native Safari HLS.
+- Kept live-chat floating messages over the live video.
+- Re-added Windows MediaMTX and HTTPS HLS tunnel setup assets.
 # LANTERN : Roblox Live - 변경 기록
 
 ## v1.3.0

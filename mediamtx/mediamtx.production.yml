@@ -1,0 +1,23 @@
+# Production MediaMTX config for LANTERN : Roblox Live.
+# Replace the app URL if the LANTERN website domain changes.
+logLevel: info
+
+rtmp: true
+rtmpAddress: :1935
+
+hls: true
+hlsAddress: :8888
+hlsAllowOrigins:
+  - https://lantern-roblox-live.onrender.com
+hlsVariant: fmp4
+hlsSegmentCount: 7
+hlsSegmentDuration: 2s
+hlsAlwaysRemux: false
+
+# MediaMTX asks the LANTERN API whether a creator's per-broadcast key is valid.
+authMethod: http
+authHTTPAddress: https://lantern-roblox-live.onrender.com/api/internal/mediamtx-auth
+authHTTPExclude: []
+
+paths:
+  all_others: {}

@@ -2,6 +2,7 @@
 
 const state = { user: null, csrf: '', robloxConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', persistentStorageConfigured: false, page: 'home', lives: [], videos: [], creators: [] };
 let liveChatSource = null;
+let currentLiveHls = null;
 let momentFeedObserver = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -43,6 +44,7 @@ function stopModalResources() {
   if (window.__lanternUploadCleanup) { window.__lanternUploadCleanup(); window.__lanternUploadCleanup = null; }
   if (window.__lanternLiveCleanup) { const cleanup = window.__lanternLiveCleanup; window.__lanternLiveCleanup = null; cleanup(); }
   if (liveChatSource) { liveChatSource.close(); liveChatSource = null; }
+  if (currentLiveHls) { currentLiveHls.destroy(); currentLiveHls = null; }
 }
 function showModal(html) {
   stopModalResources();
@@ -91,7 +93,7 @@ function updateHeader() {
 function liveCard(item) {
   const creatorName = item.creator.displayName || item.creator.username || 'Roblox Creator';
   const initials = esc((creatorName.trim()[0] || 'L').toUpperCase());
-  const modeLabel = '사이트 화면 방송';
+  const modeLabel = item.transport === 'rtmp' ? 'OBS 라이브' : '사이트 화면 방송';
   const viewerLabel = `${Number(item.viewerCount || 0).toLocaleString()}명 시청 중`;
   return `<article class="video-card live-video-card" data-open-live="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 라이브 시청">
     <div class="video-thumb live-thumb">
@@ -297,22 +299,36 @@ function showAnnouncementComposer() {
 }
 
 function openLive(item) {
-  if (item.transport !== 'webrtc') return toast('이 방송은 현재 사이트 직접 방송 형식이 아닙니다.', 'error');
-  if (!state.user) return requireLogin('라이브를 시청하려면 Roblox 로그인하세요.');
-  if (String(item.creator.userId) === String(state.user.userId)) return showStudio();
-  const isSiteLive = true;
+  if (item.transport === 'webrtc' && !state.user) return requireLogin('사이트에서 진행하는 라이브를 시청하려면 Roblox 로그인하세요.');
+  if (state.user && String(item.creator.userId) === String(state.user.userId)) return showStudio();
+  const isSiteLive = item.transport === 'webrtc';
   showModal(`<div class="eyebrow">LIVE BROADCAST</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
     <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div></div>
-    <div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>
+    ${isSiteLive ? '<div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>' : (item.hlsUrl ? '<div id="hlsViewerStatus" class="live-status">OBS 영상 연결 중...</div>' : '<div id="hlsViewerStatus" class="live-status">OBS 영상 서버가 아직 연결되지 않았습니다. 방송자가 미디어 서버를 실행 중인지 확인해 주세요.</div>')}
     <div class="modal-actions">${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-primary" id="followLiveCreator">${item.creator.isFollowing ? '팔로잉' : '채널 팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
     <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
-    <p class="moderation-note">영상과 음성은 브라우저 화면 공유로 방송자 기기에서 시청자 기기로 직접 전송됩니다. 네트워크 환경에 따라 연결이 제한될 수 있습니다.</p>`);
+    <p class="moderation-note">${isSiteLive ? '브라우저 화면 공유로 전달되는 라이브입니다.' : 'OBS Studio에서 송출한 영상이 HLS로 재생됩니다. 채팅은 LANTERN 플레이어의 게임 영상 위에 실시간 말풍선으로 표시됩니다.'}</p>`);
   const video = $('#livePlayer');
   if (isSiteLive) {
-    openSiteLiveViewer(item).catch(err => {
-      const status = $('#siteViewerStatus');
-      if (status) status.textContent = err.message;
-    });
+    openSiteLiveViewer(item).catch(err => { const status = $('#siteViewerStatus'); if (status) status.textContent = err.message; });
+  } else if (item.hlsUrl) {
+    const status = $('#hlsViewerStatus');
+    if (window.Hls && window.Hls.isSupported()) {
+      currentLiveHls = new window.Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
+      currentLiveHls.loadSource(item.hlsUrl);
+      currentLiveHls.attachMedia(video);
+      currentLiveHls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (status) status.textContent = 'OBS 실시간 영상 재생 중';
+        video.play().catch(() => { if (status) status.textContent = '재생 버튼을 눌러 방송을 시청하세요.'; });
+      });
+      currentLiveHls.on(window.Hls.Events.ERROR, (_event, data) => {
+        if (data?.fatal && status) status.textContent = `영상 연결 오류: ${data.details || data.type || 'HLS 오류'}`;
+      });
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = item.hlsUrl;
+      video.addEventListener('loadedmetadata', () => { if (status) status.textContent = 'OBS 실시간 영상 재생 중'; video.play().catch(() => {}); }, { once: true });
+      video.addEventListener('error', () => { if (status) status.textContent = 'HLS 영상을 불러오지 못했습니다. MediaMTX 주소와 HTTPS 터널을 확인하세요.'; }, { once: true });
+    } else if (status) status.textContent = '이 브라우저는 HLS 재생을 지원하지 않습니다.';
   }
   $('#reportLive').addEventListener('click', () => reportTarget('live', item.id));
   $('#followLiveCreator')?.addEventListener('click', async event => {
@@ -323,10 +339,13 @@ function openLive(item) {
   });
   loadLiveMessages(item.id);
   liveChatSource = new EventSource(`/api/live/${encodeURIComponent(item.id)}/events`);
-  liveChatSource.addEventListener('message', event => {
-    try { appendLiveChatMessage(JSON.parse(event.data)); } catch { /* Ignore malformed events and keep the chat connected. */ }
+  liveChatSource.addEventListener('message', event => { try { appendLiveChatMessage(JSON.parse(event.data)); } catch { /* Ignore malformed chat events. */ } });
+  $('#liveChatForm').addEventListener('submit', async event => {
+    event.preventDefault(); if (!requireLogin('실시간 채팅을 사용하려면 로그인하세요.')) return;
+    const body = new FormData(event.currentTarget).get('body');
+    try { await api(`/api/live/${encodeURIComponent(item.id)}/messages`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); }
+    catch (err) { toast(err.message, 'error'); }
   });
-  $('#liveChatForm').addEventListener('submit', async event => { event.preventDefault(); if (!requireLogin('실시간 채팅을 사용하려면 로그인하세요.')) return; const body = new FormData(event.currentTarget).get('body'); try { await api(`/api/live/${encodeURIComponent(item.id)}/messages`, { method: 'POST', body: JSON.stringify({ body }) }); event.currentTarget.reset(); } catch (err) { toast(err.message, 'error'); } });
 }
 
 async function openSiteLiveViewer(item) {
@@ -357,7 +376,7 @@ async function openSiteLiveViewer(item) {
 
   const joined = await api(`/api/live/${encodeURIComponent(liveId)}/join`, { method: 'POST', body: '{}' });
   if (leaving) { await api(`/api/live/${encodeURIComponent(liveId)}/leave`, { method: 'POST', body: '{}' }).catch(() => {}); return; }
-  peer = new RTCPeerConnection({ iceServers: joined.iceServers });
+  peer = new RTCPeerConnection({ iceServers: joined.iceServers, iceCandidatePoolSize: 2 });
   peer.addTransceiver('video', { direction: 'recvonly' });
   peer.addTransceiver('audio', { direction: 'recvonly' });
   peer.ontrack = event => {
@@ -378,8 +397,13 @@ async function openSiteLiveViewer(item) {
   };
   peer.onconnectionstatechange = () => {
     if (peer.connectionState === 'connected') setStatus(`방송 연결 완료 · 시청자 ${joined.viewerCount}명`);
-    else if (peer.connectionState === 'failed') setStatus('직접 연결에 실패했어요. 방송자와 시청자의 네트워크가 TURN 중계 서버를 필요로 할 수 있어요.');
+    else if (peer.connectionState === 'failed') setStatus(joined.turnAvailable
+      ? '네트워크 연결에 실패했어요. 방송자와 시청자가 다른 네트워크인지 확인하고 다시 접속해 주세요.'
+      : '네트워크 직접 연결에 실패했어요. 현재 사이트에 TURN 중계 서버가 연결되지 않았습니다.');
     else if (peer.connectionState === 'disconnected') setStatus('네트워크 재연결을 시도하고 있어요...');
+  };
+  peer.onicecandidateerror = event => {
+    setStatus(`네트워크 후보 확인 실패 (${event.errorCode || 'ICE'}). 연결을 계속 시도합니다.`);
   };
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
@@ -436,6 +460,7 @@ function openSiteBroadcastStudio(live) {
   let closed = false;
   let started = false;
   let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  let turnAvailable = false;
   const maxViewers = Number(live.maxViewers || state.maxLiveViewers || 3);
   const setStatus = text => { const node = $('#siteHostStatus'); if (node) node.textContent = text; };
   liveChatSource = new EventSource(`/api/live/${encodeURIComponent(live.id)}/events`);
@@ -466,6 +491,7 @@ function openSiteBroadcastStudio(live) {
     if (closed) return;
     closed = true; stopResources();
     if (liveChatSource) { liveChatSource.close(); liveChatSource = null; }
+  if (currentLiveHls) { currentLiveHls.destroy(); currentLiveHls = null; }
     try { await api(`/api/live/${encodeURIComponent(live.id)}/end`, { method: 'POST', body: '{}' }); } catch {}
     await loadLives();
   };
@@ -481,7 +507,7 @@ function openSiteBroadcastStudio(live) {
     if (!localStream || closed) return;
     const old = peers.get(fromUserId);
     if (old) { old.pc.onconnectionstatechange = null; old.pc.close(); peers.delete(fromUserId); }
-    const pc = new RTCPeerConnection({ iceServers });
+    const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 2 });
     const entry = { pc, pendingLocal: [], pendingRemote: [], answerSent: false };
     peers.set(fromUserId, entry);
     localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
@@ -493,10 +519,17 @@ function openSiteBroadcastStudio(live) {
     };
     pc.onconnectionstatechange = () => {
       const connected = [...peers.values()].filter(value => value.pc.connectionState === 'connected').length;
-      setStatus(`사이트 방송 송출 중 · 연결된 시청자 ${connected}/${maxViewers}명`);
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        peers.delete(fromUserId);
+      if (pc.connectionState === 'failed') {
+        setStatus(turnAvailable
+          ? `시청자 ${fromUserId} 연결 실패 · 다른 네트워크에서 다시 접속해 주세요.`
+          : '시청자 연결 실패 · TURN 중계 서버가 설정되지 않아 일부 네트워크에서 연결이 막힐 수 있습니다.');
+      } else {
+        setStatus(`사이트 방송 송출 중 · 연결된 시청자 ${connected}/${maxViewers}명`);
       }
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') peers.delete(fromUserId);
+    };
+    pc.onicecandidateerror = event => {
+      setStatus(`시청자 네트워크 후보 확인 실패 (${event.errorCode || 'ICE'}).`);
     };
     await pc.setRemoteDescription(message);
     const pendingRemote = pendingRemoteByViewer.get(fromUserId) || [];
@@ -560,18 +593,21 @@ function openSiteBroadcastStudio(live) {
       if (preview) preview.srcObject = localStream;
       const startedLive = await api(`/api/live/${encodeURIComponent(live.id)}/start`, { method: 'POST', body: '{}' });
       iceServers = startedLive.iceServers || iceServers;
+      turnAvailable = Boolean(startedLive.turnAvailable);
       started = true;
       await api(`/api/live/${encodeURIComponent(live.id)}/heartbeat`, { method: 'POST', body: '{}' });
       pollTimer = setInterval(pollSignals, 1000);
       heartbeatTimer = setInterval(() => api(`/api/live/${encodeURIComponent(live.id)}/heartbeat`, { method: 'POST', body: '{}' }).catch(() => {}), 12_000);
-      setStatus('사이트 방송 송출 중 · 시청자 연결을 기다리는 중');
+      setStatus(turnAvailable
+        ? '사이트 방송 송출 중 · 안정적인 중계 연결 준비 완료 · 시청자 대기 중'
+        : '사이트 방송 송출 중 · 직접 연결 대기 중 (TURN 중계 미설정)');
       await pollSignals();
       toast('LANTERN LIVE에서 방송을 시작했어요.');
       await loadLives();
     } catch (err) {
       stopMedia();
       if (screenButton) screenButton.disabled = false;
-      setStatus('방송을 시작하지 못했어요. 브라우저 권한과 장치를 확인한 뒤 다시 시도하세요.');
+      setStatus(`방송 시작 실패: ${err.message || '브라우저 권한 또는 서버 연결을 확인하세요.'}`);
       toast(err.message || '카메라 또는 마이크를 사용할 수 없습니다.', 'error');
     }
   }
@@ -787,18 +823,46 @@ async function showStudio() {
           catch (err) { toast(err.message, 'error'); if (button) button.disabled = false; }
         });
       };
+      const showObsKeys = async current => {
+        const keyButton = $('#issueStreamKey'); if (keyButton) keyButton.disabled = true;
+        try {
+          const keys = await api(`/api/live/${encodeURIComponent(current.id)}/stream-key`, { method: 'POST', body: '{}' });
+          showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 연결 정보</h2><p class="modal-sub">OBS Studio → 설정 → 방송 → 서비스: 사용자 지정에 아래 값을 입력하세요.</p>
+            <div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="obsServerValue">${esc(keys.rtmpServer)}</code><button data-copy="obsServerValue" type="button">복사</button></div>
+            <label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="obsKeyValue">${esc(keys.streamKey)}</code><button data-copy="obsKeyValue" type="button">복사</button></div>
+            ${keys.playbackUrl ? `<label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(keys.playbackUrl)}</code></div>` : ''}</div>
+            <ol class="steps"><li>OBS → 설정 → 방송 → 서비스 <strong>사용자 지정</strong></li><li>위의 서버와 스트림 키 붙여넣기</li><li>OBS 메인 화면에서 <strong>방송 시작</strong></li><li>LANTERN 라이브 탭에서 본인 방송 영상 확인</li></ol>
+            <p class="moderation-note">${esc(keys.warning)} 방송 키는 다른 사람과 공유하지 마세요. 새 키를 발급하면 이전 키는 즉시 무효화됩니다.</p>
+            ${keys.setupMessage ? `<div class="moderation-note"><strong>미디어 서버 설정이 아직 필요합니다.</strong><br>${esc(keys.setupMessage)}<br>압축 파일의 <code>OBS_FINAL_SETUP_KO.md</code> 안내를 먼저 완료해야 실제 송출됩니다.</div>` : ''}
+            <div class="modal-actions"><button class="btn btn-primary" id="obsKeysDone">확인</button></div>`);
+          $$('[data-copy]').forEach(button => button.addEventListener('click', async () => { try { await navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent); toast('복사했습니다.'); } catch { toast('복사하지 못했습니다. 텍스트를 직접 선택해 주세요.', 'error'); } }));
+          $('#obsKeysDone').addEventListener('click', () => showActiveLiveManager({ ...current, transport: 'rtmp', status: 'starting' }));
+        } catch (err) { toast(err.message, 'error'); if (keyButton) keyButton.disabled = false; }
+      };
       const showActiveLiveManager = current => {
-        const legacy = current.transport !== 'webrtc';
-        showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>진행 중인 방송 관리</h2><p class="modal-sub"><strong>${esc(current.title)}</strong></p><div class="stream-details"><div class="eyebrow">LIVE STATUS</div><p>${esc(current.status || '확인 중')} · ${legacy ? '이전 방송 세션' : '사이트 화면 공유 방송'}</p>${legacy ? '<p class="moderation-note">이전 버전에서 만들어진 방송입니다. 방송 종료 후 새로 방송을 시작하면 사이트 화면 공유 방식으로 진행됩니다.</p>' : '<p class="moderation-note">방송 화면 공유 창을 닫거나 브라우저에서 화면 공유를 중지하면 방송도 종료됩니다.</p>'}</div><div class="modal-actions"><button class="btn btn-outline" id="closeLiveManager">닫기</button><button class="btn btn-danger" id="openEndLive">방송 종료</button></div>`);
+        const obs = current.transport === 'rtmp';
+        showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>진행 중인 방송 관리</h2><p class="modal-sub"><strong>${esc(current.title)}</strong></p>
+          <div class="stream-details"><div class="eyebrow">LIVE STATUS</div><p>${esc(current.status || '확인 중')} · ${obs ? 'OBS Studio 송출' : '사이트 화면 공유'}</p>
+          <p class="moderation-note">${obs ? 'OBS에서 방송 시작을 누르면 LANTERN 시청 페이지에 영상이 표시됩니다. 송출을 중단한 뒤 아래 방송 종료를 눌러 주세요.' : '기존 브라우저 직접 방송 세션입니다. 아래 방송 설정에서 OBS 키를 발급하면 OBS 방식으로 전환할 수 있습니다.'}</p></div>
+          <div class="modal-actions"><button class="btn btn-primary" id="openObsSettings">OBS 연결 설정 / 스트림 키</button><button class="btn btn-outline" id="closeLiveManager">닫기</button></div>
+          <div class="stream-details" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><button class="btn btn-danger" id="openEndLive">방송 종료</button></div>`);
         $('#closeLiveManager').addEventListener('click', closeModal);
         $('#openEndLive').addEventListener('click', openEndConfirmation);
+        $('#openObsSettings').addEventListener('click', () => {
+          showModal(`<div class="eyebrow">OBS BROADCAST SETTINGS</div><h2>OBS 방송 설정</h2><p class="modal-sub">OBS Studio를 LANTERN 라이브에 연결합니다.</p>
+            <div class="stream-details"><ol class="steps"><li>OBS Studio → 설정 → 방송</li><li>서비스 <strong>사용자 지정</strong> 선택</li><li>서버와 스트림 키 입력</li><li>OBS에서 방송 시작</li></ol>
+            <p class="moderation-note">보안을 위해 스트림 키 원문은 저장하거나 다시 표시하지 않습니다. 새 키를 발급하면 기존 키가 즉시 무효화됩니다.</p>
+            <button class="btn btn-primary" id="issueStreamKey">${obs ? '새 OBS 스트림 키 발급' : 'OBS 방식으로 전환하고 키 발급'}</button></div>
+            <div class="modal-actions"><button class="btn btn-outline" id="backLiveManager">뒤로</button></div>`);
+          $('#backLiveManager').addEventListener('click', () => showActiveLiveManager(current));
+          $('#issueStreamKey').addEventListener('click', () => showObsKeys(current));
+        });
       };
       showActiveLiveManager(live);
       return;
     }
   } catch (err) { toast(err.message, 'error'); return; }
 
-  // Show eligibility before exposing the broadcast controls. The API checks again on creation.
   let eligibility;
   try { eligibility = await api('/api/me/live-eligibility'); }
   catch (err) {
@@ -810,25 +874,38 @@ async function showStudio() {
   if (!eligibility.eligible) {
     const current = Number(eligibility.followersCount || 0);
     const needed = Math.max(0, Number(eligibility.requiredFollowers || state.minLiveFollowers) - current);
-    showModal(`<div class="eyebrow">LIVE ELIGIBILITY</div><h2>아직 방송을 시작할 수 없어요</h2><p class="modal-sub">LANTERN 라이브는 스팸 및 악용 방지를 위해 Roblox 팔로워 ${Number(eligibility.requiredFollowers || state.minLiveFollowers).toLocaleString()}명 이상인 크리에이터만 이용할 수 있습니다.</p><div class="stream-details"><div class="eyebrow">CURRENT ROBLOX FOLLOWERS</div><h2>${current.toLocaleString()} / ${Number(eligibility.requiredFollowers || state.minLiveFollowers).toLocaleString()}</h2><p class="moderation-note">방송 자격까지 ${needed.toLocaleString()}명이 더 필요합니다.</p></div><div class="modal-actions"><a class="btn btn-primary" href="${profileLink(state.user.userId)}" target="_blank" rel="noreferrer">내 Roblox 프로필</a><button class="btn btn-outline" id="closeEligibility">닫기</button></div>`);
+    showModal(`<div class="eyebrow">LIVE ELIGIBILITY</div><h2>아직 방송을 시작할 수 없어요</h2><p class="modal-sub">LANTERN 라이브는 Roblox 팔로워 ${Number(eligibility.requiredFollowers || state.minLiveFollowers).toLocaleString()}명 이상인 크리에이터만 이용할 수 있습니다.</p><div class="stream-details"><div class="eyebrow">CURRENT ROBLOX FOLLOWERS</div><h2>${current.toLocaleString()} / ${Number(eligibility.requiredFollowers || state.minLiveFollowers).toLocaleString()}</h2><p class="moderation-note">방송 자격까지 ${needed.toLocaleString()}명이 더 필요합니다.</p></div><div class="modal-actions"><a class="btn btn-primary" href="${profileLink(state.user.userId)}" target="_blank" rel="noreferrer">내 Roblox 프로필</a><button class="btn btn-outline" id="closeEligibility">닫기</button></div>`);
     $('#closeEligibility').addEventListener('click', closeModal);
     return;
   }
 
-  showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>방송 시작하기</h2><p class="modal-sub">LANTERN 웹사이트에서 Roblox 게임 창을 선택해 바로 방송합니다. 시청 화면의 게임 영상 위에 채팅이 실시간으로 표시됩니다.</p><div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
+  showModal(`<div class="eyebrow">CREATOR STUDIO · OBS</div><h2>OBS로 방송 시작하기</h2><p class="modal-sub">방송 정보를 만들고 발급된 RTMP 서버 주소와 스트림 키를 OBS에 입력하세요.</p>
+    <div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label">방송 제목</label><input class="field" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label">방송 소개 (선택)</label><textarea class="field" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <p><strong>Roblox 게임 화면을 사이트에서 직접 공유합니다.</strong></p>
-    <p class="moderation-note">방송 방을 만든 뒤 화면 공유 버튼을 누르고 Roblox 게임 창을 선택하세요. 외부 방송 프로그램, 스트림 키, 별도 송출 서버는 필요하지 않습니다. 시청자 채팅은 LANTERN 플레이어에서 게임 영상 위에 실시간으로 표시됩니다.</p>
-    <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
+    <div class="stream-details"><strong>송출 방식: OBS Studio (RTMP)</strong><p class="moderation-note">OBS 설정 → 방송 → 서비스 사용자 지정에서 서버와 스트림 키를 입력해 송출합니다. 채팅은 LANTERN 시청 화면의 영상 위에 표시됩니다.</p></div>
+    <div class="modal-actions"><button class="btn btn-primary" type="submit">OBS 방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
   $('#liveForm').addEventListener('submit', async event => {
-    event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    const data = Object.fromEntries(new FormData(form));
     try {
       const result = await api('/api/live', { method: 'POST', body: JSON.stringify(data) });
-      if (result.transport !== 'webrtc') throw new Error('사이트 화면 공유 방송 세션을 만들지 못했습니다. 다시 시도해 주세요.');
-      openSiteBroadcastStudio(result);
-    } catch (err) { toast(err.message, 'error'); }
+      showModal(`<div class="eyebrow">OBS STREAM SETUP</div><h2>OBS 연결 정보</h2><p class="modal-sub">OBS Studio → 설정 → 방송 → 서비스: 사용자 지정에 아래 값을 입력하세요.</p>
+        <div class="stream-details"><label class="form-label">서버 (Server)</label><div class="copy-row"><code id="rtmpServerText">${esc(result.rtmpServer)}</code><button data-copy="rtmpServerText" type="button">복사</button></div>
+        <label class="form-label">스트림 키 (Stream Key)</label><div class="copy-row"><code id="streamKeyText">${esc(result.streamKey)}</code><button data-copy="streamKeyText" type="button">복사</button></div>
+        ${result.playbackUrl ? `<label class="form-label">시청 주소</label><div class="copy-row"><code>${esc(result.playbackUrl)}</code></div>` : ''}</div>
+        <ol class="steps"><li>OBS Studio → 설정 → 방송 → 서비스 <strong>사용자 지정</strong></li><li>위의 서버와 스트림 키를 입력하고 적용</li><li>OBS 메인 화면에서 <strong>방송 시작</strong></li><li>LANTERN 라이브 탭에서 방송 영상 확인</li></ol>
+        <p class="moderation-note">${esc(result.warning)} 스트림 키는 절대 공개하지 마세요. 이 창을 닫아도 방송 방은 유지됩니다.</p>
+        ${result.setupMessage ? `<div class="moderation-note"><strong>실제 OBS 연결 전 필수 설정</strong><br>${esc(result.setupMessage)}<br>ZIP의 <code>OBS_FINAL_SETUP_KO.md</code> 안내를 완료하기 전에는 실제 영상이 사이트에 도착하지 않습니다.</div>` : ''}
+        <div class="modal-actions"><button class="btn btn-primary" id="finishSetup">설정 완료</button></div>`);
+      $$('[data-copy]').forEach(button => button.addEventListener('click', async () => { try { await navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent); toast('복사했습니다.'); } catch { toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'error'); } }));
+      $('#finishSetup').addEventListener('click', () => { closeModal(); loadLives(); setPage('live'); });
+      await loadLives();
+    } catch (err) { toast(err.message, 'error'); if (submit) submit.disabled = false; }
   });
 }
 

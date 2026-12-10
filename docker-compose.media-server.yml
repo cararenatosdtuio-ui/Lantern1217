@@ -1,0 +1,10 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1
+    container_name: lantern-mediamtx
+    restart: unless-stopped
+    ports:
+      - "1935:1935/tcp"           # OBS RTMP ingest (public TCP)
+      - "127.0.0.1:8888:8888/tcp" # HLS: publish through HTTPS reverse proxy only
+    volumes:
+      - ./mediamtx/mediamtx.production.yml:/mediamtx.yml:ro

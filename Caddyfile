@@ -1,0 +1,7 @@
+# Set HLS_DOMAIN to a DNS hostname pointing at the VPS public IP.
+# Example: hls.example.com {
+{$HLS_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy mediamtx:8888
+}
+}

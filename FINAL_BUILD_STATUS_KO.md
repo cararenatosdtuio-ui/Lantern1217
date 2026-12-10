@@ -1,15 +1,5 @@
-# LANTERN : Roblox Live v1.3.0 빌드 상태
+# LANTERN : Roblox Live v1.5.0
 
-## 구현
-- 방송 생성 API는 브라우저 WebRTC 화면 공유 세션만 생성합니다.
-- 방송 화면은 웹사이트의 화면 공유 버튼을 통해 Roblox 게임 창을 선택합니다.
-- 방송 시청 페이지에 게임 영상, 실시간 채팅 패널, 영상 위 채팅 말풍선을 표시합니다.
-- 외부 인코더 설정, RTMP 스트림 키 발급, 외부 미디어 서버 인증 경로와 실행 스크립트를 제거했습니다.
+현재 소스의 새 방송 기본 방식은 OBS Studio RTMP입니다. OBS에서 송출한 영상은 MediaMTX HLS를 통해 LANTERN 시청 페이지에서 재생됩니다. 채팅 말풍선은 플레이어 영상 위에 오버레이됩니다.
 
-## 점검
-- `npm run check`: 통과 (server.js, public/app.js 문법 검사)
-- 실제 Roblox 데스크톱 화면 캡처, 외부 네트워크 간 다중 사용자 WebRTC 방송은 실제 계정과 기기에서 별도 확인해야 합니다.
-- WebRTC 직접 연결은 일부 NAT/방화벽에서 실패할 수 있으며, 이때 TURN 서버가 필요합니다. 기본 동시 시청자 제한은 3명입니다.
-
-## 배포 상태
-- 이 패키지는 수정된 소스입니다. GitHub main에 push하고 Render 배포가 LIVE가 되어야 공개 사이트에 반영됩니다.
+실제 운영 전 `OBS_FINAL_SETUP_KO.md`에 따라 공개 MediaMTX 서버를 준비하고 Render 환경 변수 `RTMP_SERVER_URL`, `HLS_BASE_URL`을 설정해야 합니다. Render Free 서비스 자체는 raw RTMP TCP/1935 수신 서버가 아닙니다.

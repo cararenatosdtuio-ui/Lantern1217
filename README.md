@@ -28,10 +28,22 @@ Windows에서는 `START_WINDOWS.bat`을 실행할 수 있습니다. `.env`에 Ro
 
 ## 라이브 네트워크 제한
 
-WebRTC 미디어는 방송자와 각 시청자 브라우저 간 직접 연결(P2P)로 전달됩니다. 기본 동시 시청 제한은 3명입니다. 공유기/NAT/방화벽 환경에 따라 직접 연결이 실패할 수 있으며, 이때는 TURN 중계 서버 주소와 계정을 `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`로 설정해야 합니다. STUN은 연결 후보를 찾는 용도이며 모든 NAT 환경을 보장하지 않습니다.
+WebRTC 미디어는 방송자와 각 시청자 브라우저 간 직접 연결(P2P)을 우선 사용합니다. 기본 동시 시청 제한은 3명입니다. 공유기/NAT/방화벽 환경에 따라 직접 연결이 실패할 수 있으므로 Render 환경 변수 `METERED_TURN_CREDENTIALS_URL`에 TURN credentials API URL을 설정하는 것을 권장합니다. 기존 고정형 TURN 서버를 사용하는 경우에는 `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`도 지원합니다.
 
 ## 테스트
 
 ```bash
 npm run check
 ```
+
+
+## 방송 연결 안정화 (TURN)
+
+LANTERN은 OBS Studio RTMP 송출(WebRTC)를 사용합니다. STUN만으로는 일부 공유기·통신사·회사망에서 피어 간 연결이 막힐 수 있으므로, 안정적인 외부 시청을 위해 TURN 중계 설정을 권장합니다.
+
+1. Metered Open Relay에서 무료 계정을 만들고 TURN credentials API URL을 발급받습니다.
+2. Render 서비스 Environment에 `METERED_TURN_CREDENTIALS_URL`을 추가합니다. 값은 `https://YOUR_APP.metered.live/api/v1/turn/credentials?apiKey=YOUR_API_KEY` 형식입니다.
+3. API URL은 서버 환경 변수에만 보관하세요. 브라우저 코드나 공개 저장소에 API 키를 넣지 마세요.
+4. Render에서 재배포한 후 방송자와 시청자가 각각 새로고침하고 다시 연결합니다.
+
+TURN 제공자의 무료 사용량과 정책이 적용됩니다. 현재 Open Relay 안내 기준 무료 TURN 사용량은 월 20GB입니다.
