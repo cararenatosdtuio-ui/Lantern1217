@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css?v=1.7.0">
-  <script defer src="/app.js?v=1.7.0"></script>
+  <script defer src="/app.js?v=1.8.1"></script>\n  <script defer src="/features.js?v=1.0.0"></script>
 </head>
 <body class="yt-shell">
   <header class="topbar">
@@ -56,15 +56,15 @@
       <div class="side-group">
         <button class="side-link active" data-page="home"><span class="side-icon">⌂</span><span>홈</span></button>
         <button class="side-link" data-page="moments"><span class="side-icon shorts-icon">▣</span><span>Moments</span></button>
-        <button class="side-link" data-page="live"><span class="side-icon live-side-icon">●</span><span>라이브</span></button>
+        
       </div>
       <div class="side-divider"></div>
       <div class="side-group">
         <div class="side-heading">내 페이지 <span>›</span></div>
         <button class="side-link" data-action="channel"><span class="side-icon">◉</span><span>내 채널</span></button>
         <button class="side-link" data-action="following"><span class="side-icon">▤</span><span>팔로잉</span></button>
-        <button class="side-link" data-page="effects"><span class="side-icon">✧</span><span>스폰 이펙트 보상</span></button>
-        <button class="side-link" data-page="creators"><span class="side-icon">♙</span><span>크리에이터 탐색</span></button>
+        
+        <button class="side-link" data-page="creators"><span class="side-icon">♙</span><span>크리에이터 탐색</span></button>\n        <button class="side-link" data-feature-action="banner-settings"><span class="side-icon">▱</span><span>내 배너 · Robux 후원</span></button>
       </div>
       <div class="side-divider"></div>
       <div class="side-group">
@@ -84,7 +84,7 @@
   <main class="main-content">
     <div class="category-bar" id="categoryBar">
       <button class="category-chip active" data-category="all">전체</button>
-      <button class="category-chip" data-page="live">라이브</button>
+      
       <button class="category-chip" data-page="moments">Moments</button>
       <button class="category-chip" data-category="roblox">Roblox</button>
       <button class="category-chip" data-category="minecraft">Minecraft</button>
@@ -121,7 +121,7 @@
       </section>
     </section>
 
-    <section class="page" id="page-live">
+    <section class="page hidden" id="page-live">
       <div class="page-heading-row"><div><h1>라이브</h1><p>지금 방송 중인 크리에이터를 만나보세요.</p></div><button class="btn btn-primary" data-action="studio">＋ 방송 시작</button></div>
       <div class="section-heading compact-heading"><div class="section-title-row"><span class="section-live-dot"></span><h2>현재 방송 중</h2></div><span class="filter-note">웹사이트 화면 공유 · WebRTC</span></div>
       <div class="video-grid live-grid live-grid-large" id="liveGrid"><div class="empty-state">방송을 불러오는 중...</div></div>
@@ -146,7 +146,7 @@
       <section class="search-results-section"><div class="section-heading compact-heading"><h2>크리에이터</h2></div><div class="creator-grid" id="searchCreatorGrid"><div class="empty-state">검색어를 입력해 보세요.</div></div></section>
     </section>
 
-    <section class="page" id="page-effects">
+    <section class="page hidden" id="page-effects">
       <div class="page-heading-row"><div><h1>스폰 이펙트 보상</h1><p>LANTERN 채널 팔로워 달성으로 무료 보상을 해금하고, 방송 시청 화면에 적용하세요.</p></div><span class="reward-developer">DEVELOPER · Cararenato_Studio10</span></div>
       <div id="spawnEffectsContent"><div class="empty-state">보상 컬렉션을 불러오는 중...</div></div>
       <p class="moderation-note reward-policy-note">이 컬렉션은 LANTERN 웹사이트 및 LANTERN LIVE 영상 위에 표시되는 시각 효과입니다. Roblox 게임 내부 아이템이나 Roblox 계정 인벤토리에 자동 지급되는 아이템은 아닙니다. Roblox의 공식 제작자 등록·지급 기능이 지원되면 별도로 연동할 수 있습니다.</p>
