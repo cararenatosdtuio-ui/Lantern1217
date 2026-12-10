@@ -34,10 +34,10 @@ function setPage(page) {
     if (momentFeedObserver) { momentFeedObserver.disconnect(); momentFeedObserver = null; }
     $$('.moment-feed-video').forEach(video => video.pause());
   }
-  if (page === 'live') loadLives();
+  if (page === 'live') return;
   if (page === 'moments') loadVideos('momentGrid');
   if (page === 'creators') loadCreators();
-  if (page === 'effects') loadSpawnEffects();
+  if (page === 'effects') return;
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function stopModalResources() {
@@ -331,7 +331,7 @@ function showCreateMenu() {
     </div>`);
   $('#chooseCreateUpload').addEventListener('click', () => { closeModal(); showUpload(); });
   $('#chooseCreateAnnouncement').addEventListener('click', () => { closeModal(); showAnnouncementComposer(); });
-  $('#chooseCreateLive').addEventListener('click', () => { closeModal(); showStudio(); });
+  $('#chooseCreateLive')?.remove();
 }
 
 function showAnnouncementComposer() {
@@ -708,7 +708,7 @@ async function openVideo(item) {
   showModal(`<div class="eyebrow">MOMENTS</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)}</p>
     <video class="video-player" controls playsinline src="${esc(item.mediaUrl)}"></video>
     <p class="modal-sub">${esc(item.description || '')}</p>
-    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">${item.liked ? '♥' : '♡'} 좋아요 · ${Number(item.likes || 0)}</button>${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-outline" id="followVideoCreator">${item.isFollowingCreator ? '팔로잉' : '채널 팔로우'}</button>` : ''}<button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
+    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">${item.liked ? '♥' : '♡'} 좋아요 · ${Number(item.likes || 0)}</button>${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-outline" id="followVideoCreator">${item.isFollowingCreator ? '팔로잉' : '채널 팔로우'}</button>` : ''}<button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" data-support-creator="${esc(item.creator.userId)}">Robux 후원</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
     <div style="margin-top:20px"><label class="form-label">댓글</label><div id="commentList" class="comment-list">불러오는 중...</div>
     <form id="commentForm"><input class="field" name="body" maxlength="500" placeholder="응원 댓글 남기기..." required><div style="margin-top:8px;text-align:right"><button class="btn btn-outline" type="submit">댓글 등록</button></div></form></div>`);
   $('.modal')?.classList.add('video-watch-modal');
@@ -1303,7 +1303,7 @@ async function init() {
   updateHeader();
   const storageWarning = $('#momentStorageWarning');
   if (storageWarning) storageWarning.classList.toggle('hidden', state.persistentStorageConfigured);
-  await Promise.all([loadLives(), loadVideos()]);
+  await Promise.all([loadVideos()]);
   $('#loginBtn').addEventListener('click', () => {
     if (!state.robloxConfigured) { showRobloxSetup(); return; }
     window.location.href = '/auth/roblox';
