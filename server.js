@@ -137,6 +137,13 @@ CREATE TABLE IF NOT EXISTS comment_reactions (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY(comment_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS creator_public_settings (
+  user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+  banner_title TEXT NOT NULL DEFAULT '',
+  banner_description TEXT NOT NULL DEFAULT '',
+  roblox_gamepass_id TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS creator_follows (
   follower_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
   creator_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
@@ -611,6 +618,40 @@ app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
   const count = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(req.params.id).count);
   syncSpawnEffectUnlocks(req.params.id, count);
   res.json({ following: !existing, followersCount: count });
+});
+
+// Creator banners are ranked by LANTERN followers, recalculated on every request.
+app.get('/api/banners', (req, res) => {
+  const rows = db.prepare(`SELECT u.user_id, u.username, u.display_name, u.avatar_url,
+      s.banner_title, s.banner_description, s.updated_at,
+      (SELECT COUNT(*) FROM creator_follows f WHERE f.creator_id=u.user_id) AS followers_count
+    FROM creator_public_settings s JOIN users u ON u.user_id=s.user_id
+    WHERE s.banner_title <> ''
+    ORDER BY followers_count DESC, s.updated_at DESC LIMIT 30`).all();
+  res.json({ items: rows.map((row, index) => ({
+    rank: index + 1, creator: safeUser(row), title: row.banner_title,
+    description: row.banner_description, followersCount: Number(row.followers_count || 0)
+  })) });
+});
+
+app.get('/api/creators/:id/support', (req, res) => {
+  if (!/^\\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
+  const row = db.prepare('SELECT roblox_gamepass_id FROM creator_public_settings WHERE user_id=?').get(req.params.id);
+  if (!row?.roblox_gamepass_id) return res.status(404).json({ error: '이 크리에이터는 아직 Roblox 후원 게임 패스를 등록하지 않았습니다.' });
+  res.json({ gamepassId: row.roblox_gamepass_id, purchaseUrl: `https://www.roblox.com/game-pass/${encodeURIComponent(row.roblox_gamepass_id)}` });
+});
+
+app.post('/api/me/creator-settings', requireAuth, requireCsrf, (req, res) => {
+  const bannerTitle = cleanText(req.body.bannerTitle, 60);
+  const bannerDescription = cleanText(req.body.bannerDescription, 160);
+  const rawPassId = String(req.body.robloxGamepassId ?? '').trim();
+  if (rawPassId && !/^\\d{1,20}$/.test(rawPassId)) return res.status(400).json({ error: '게임 패스 ID는 숫자만 입력하세요.' });
+  db.prepare(`INSERT INTO creator_public_settings (user_id, banner_title, banner_description, roblox_gamepass_id, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET banner_title=excluded.banner_title,
+      banner_description=excluded.banner_description, roblox_gamepass_id=excluded.roblox_gamepass_id,
+      updated_at=datetime('now')`).run(req.session.userId, bannerTitle, bannerDescription, rawPassId);
+  res.json({ ok: true, bannerTitle, bannerDescription, robloxGamepassId: rawPassId });
 });
 
 app.get('/api/me/following', requireAuth, (req, res) => {
