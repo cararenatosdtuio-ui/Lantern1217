@@ -180,3 +180,13 @@ html{background:#0f0f0f}body.yt-shell{background:#0f0f0f;color:#f1f1f1;font-fami
 @keyframes spawnOrbit{to{transform:rotate(360deg)}}@keyframes spawnPulse{0%,100%{opacity:.45;transform:scale(.9)}50%{opacity:1;transform:scale(1.08)}}@keyframes spawnSpark{0%,100%{opacity:.25;transform:scale(.7)}50%{opacity:1;transform:scale(1.35)}}
 @media(max-width:900px){.reward-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.reward-overview{grid-template-columns:minmax(0,1fr) 200px}}
 @media(max-width:560px){.reward-grid{grid-template-columns:1fr}.reward-overview{grid-template-columns:1fr;padding:15px}.reward-current{min-height:140px}.reward-card{padding:13px}.reward-card-art{height:95px}.profile-spawn-reward-card{align-items:flex-start;gap:10px;padding:12px}.reward-developer{font-size:8px}.live-spawn-effect-overlay{top:4%;min-width:124px;padding:5px 9px}.live-reward-art{width:78px;height:78px}.live-reward-art strong{font-size:34px}}
+
+.creator-banner-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.creator-banner-card{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:18px;padding:18px;background:linear-gradient(135deg,rgba(120,92,255,.16),rgba(22,25,39,.94))}
+.creator-banner-rank{font-size:11px;font-weight:800;letter-spacing:1px;color:var(--purple2)}
+.creator-banner-head{display:flex;align-items:center;gap:10px;margin:10px 0}
+.creator-banner-head .avatar{width:42px;height:42px;border-radius:50%}
+.creator-banner-title{font-weight:800;font-size:16px}
+.creator-banner-desc{color:var(--muted);line-height:1.55;min-height:42px}
+.creator-banner-meta{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:var(--muted);font-size:12px}
+.creator-banner-card .btn{margin-top:12px;width:100%}
