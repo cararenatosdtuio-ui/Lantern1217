@@ -1,5 +1,16 @@
-# LANTERN : Roblox Live v1.5.0
+# LANTERN : Roblox Live v1.7.0 — 브라우저 화면 공유 빌드
 
-현재 소스의 새 방송 기본 방식은 OBS Studio RTMP입니다. OBS에서 송출한 영상은 MediaMTX HLS를 통해 LANTERN 시청 페이지에서 재생됩니다. 채팅 말풍선은 플레이어 영상 위에 오버레이됩니다.
+이 버전의 라이브 방송 방식은 브라우저 화면 공유(WebRTC P2P)입니다. 방송자는 HTTPS 사이트에서 Roblox 창을 선택하고, 시청자는 LANTERN 사이트에서 영상을 받습니다. OBS, RTMP, 스트림 키, MediaMTX, HLS는 활성 방송 경로에서 제거했습니다.
 
-실제 운영 전 `OBS_FINAL_SETUP_KO.md`에 따라 공개 MediaMTX 서버를 준비하고 Render 환경 변수 `RTMP_SERVER_URL`, `HLS_BASE_URL`을 설정해야 합니다. Render Free 서비스 자체는 raw RTMP TCP/1935 수신 서버가 아닙니다.
+## 현재 확인 범위
+
+- `npm run check`로 서버 및 브라우저 JavaScript 구문을 검사합니다.
+- 정적 소스 검사에서 방송 생성/목록/시그널링 경로가 `webrtc` 전용인지 확인합니다.
+- 실제 원격 WebRTC 연결은 서로 다른 네트워크의 브라우저에서 방송자와 시청자로 테스트해야 합니다.
+
+## 운영 제한
+
+- 기본 동시 시청 한도는 3명입니다. 브라우저가 시청자별로 직접 영상을 보내므로 방송자 업로드 회선에 영향을 받습니다.
+- STUN으로 연결되지 않는 NAT/방화벽 환경에는 별도 TURN 중계 설정이 필요할 수 있습니다.
+- Render Free 파일 시스템은 영구 저장소가 아니므로 SQLite 및 업로드 미디어를 장기 보존하지 못할 수 있습니다.
+- 스폰 이펙트는 LANTERN 시청 페이지의 시각 효과이며 Roblox 인벤토리에 지급되는 아이템이 아닙니다.
