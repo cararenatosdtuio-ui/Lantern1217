@@ -14,7 +14,7 @@ function Invoke-Git {
 
 try {
     Write-Host '================================================' -ForegroundColor Cyan
-    Write-Host '  LANTERN : Roblox Live - v1.3.0 GitHub Publisher' -ForegroundColor Cyan
+    Write-Host '  LANTERN : Roblox Live - v1.6.0 GitHub Publisher' -ForegroundColor Cyan
     Write-Host '================================================' -ForegroundColor Cyan
     Write-Host ''
     Write-Host 'Target: https://github.com/cararenatosdtuio-ui/Lantern1217'
@@ -59,7 +59,7 @@ try {
         if ($diffExit -eq 1) {
             Invoke-Git -GitArgs @('config', 'user.name', 'LANTERN Project Publisher')
             Invoke-Git -GitArgs @('config', 'user.email', 'lantern-project-publisher@users.noreply.github.com')
-            Invoke-Git -GitArgs @('commit', '-m', 'Make browser screen-share the only live broadcast method')
+            Invoke-Git -GitArgs @('commit', '-m', 'Release LANTERN Live OBS and creator spawn-effect rewards v1.6.0')
         } elseif ($diffExit -eq 0) {
             Write-Host 'No file changes detected; the remote branch already matches this package.'
         } else {

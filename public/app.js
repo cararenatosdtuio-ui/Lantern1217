@@ -38,6 +38,7 @@ function setPage(page) {
   if (page === 'live') loadLives();
   if (page === 'moments') loadVideos('momentGrid');
   if (page === 'creators') loadCreators();
+  if (page === 'effects') loadSpawnEffects();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function stopModalResources() {
@@ -94,10 +95,11 @@ function liveCard(item) {
   const creatorName = item.creator.displayName || item.creator.username || 'Roblox Creator';
   const initials = esc((creatorName.trim()[0] || 'L').toUpperCase());
   const modeLabel = item.transport === 'rtmp' ? 'OBS 라이브' : '사이트 화면 방송';
+  const effectTag = item.spawnEffect ? `<span class="live-reward-chip">✧ ${esc(item.spawnEffect.name)}</span>` : '';
   const viewerLabel = `${Number(item.viewerCount || 0).toLocaleString()}명 시청 중`;
   return `<article class="video-card live-video-card" data-open-live="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 라이브 시청">
     <div class="video-thumb live-thumb">
-      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">LANTERN LIVE</span><strong>${esc(creatorName)}</strong><small>${esc(modeLabel)}</small></div></div>
+      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">LANTERN LIVE</span><strong>${esc(creatorName)}</strong><small>${esc(modeLabel)}</small>${effectTag}</div></div>
       <span class="video-badge live-badge"><i></i> LIVE</span><span class="video-duration">${esc(viewerLabel)}</span>
     </div>
     <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">${esc(modeLabel)} · ${esc(viewerLabel)}</p></div></div>
@@ -235,6 +237,62 @@ async function loadCreators(query = '') {
     bindCreatorFollowButtons($('#creatorGrid'));
   } catch (err) { toast(err.message, 'error'); }
 }
+const rewardArtClass = art => `spawn-art-${String(art || 'gold').replace(/[^a-z0-9-]/gi, '')}`;
+function rewardArt(effect, extraClass = '') {
+  if (!effect) return '';
+  return `<span class="spawn-art ${rewardArtClass(effect.art)} ${extraClass}"><span class="spawn-art-ring"></span><strong>${esc(effect.symbol || '✧')}</strong><i>✦</i><i>✧</i><i>·</i></span>`;
+}
+
+async function loadSpawnEffects() {
+  if (!requireLogin('스폰 이펙트 보상과 내 해금 상태를 확인하려면 Roblox 계정으로 로그인하세요.')) return;
+  const target = $('#spawnEffectsContent');
+  if (!target) return;
+  target.innerHTML = '<div class="empty-state">보상 컬렉션을 불러오는 중...</div>';
+  try {
+    const data = await api('/api/me/spawn-effects');
+    const count = Number(data.followersCount || 0);
+    const next = data.nextReward;
+    const progress = next ? Math.min(100, Math.max(0, count / next.threshold * 100)) : 100;
+    target.innerHTML = `
+      <div class="reward-overview">
+        <div class="reward-overview-main"><span class="eyebrow">CREATOR MILESTONES</span><strong>${count.toLocaleString()} <small>LANTERN 팔로워</small></strong><p>${Number(data.unlockedCount || 0)} / 15개 무료 이펙트 해금</p>
+          ${next ? `<div class="reward-progress"><span style="width:${progress}%"></span></div><small>다음 보상 <b>${esc(next.name)}</b> · ${Number(next.threshold).toLocaleString()}명까지 ${(Math.max(0,next.threshold-count)).toLocaleString()}명</small>` : '<small class="reward-all-unlocked">15개 전체 해금 완료! 이후 팔로워 수에도 제한이 없습니다.</small>'}
+        </div>
+        <div class="reward-current">${data.selectedEffect ? rewardArt(data.selectedEffect, 'reward-art-current') : '<div class="reward-current-empty">✧</div>'}<span>LIVE 적용 중</span><strong>${esc(data.selectedEffect?.name || '선택 없음')}</strong><button class="btn btn-outline" type="button" data-select-effect="none">효과 끄기</button></div>
+      </div>
+      <div class="reward-grid">${data.effects.map((effect, index) => `
+        <article class="reward-card ${effect.unlocked ? 'is-unlocked' : 'is-locked'} ${data.selectedEffectId === effect.id ? 'is-selected' : ''}">
+          <div class="reward-card-top"><span class="reward-number">${String(index+1).padStart(2,'0')}</span><span class="reward-free">FREE</span>${effect.unlocked ? '<span class="reward-status unlocked">해금됨</span>' : '<span class="reward-status locked">잠김</span>'}</div>
+          <div class="reward-card-art">${rewardArt(effect)}</div>
+          <h3>${esc(effect.name)}</h3><p>${esc(effect.description)}</p>
+          <div class="reward-threshold">팔로워 ${Number(effect.threshold).toLocaleString()}명</div>
+          <div class="reward-card-actions"><button class="btn btn-outline" type="button" data-preview-effect="${esc(effect.id)}">미리보기</button>${effect.unlocked ? `<button class="btn btn-primary" type="button" data-select-effect="${esc(effect.id)}">${data.selectedEffectId === effect.id ? '사용 중' : 'LIVE 적용'}</button>` : '<button class="btn btn-locked" type="button" disabled>목표 달성 후 해금</button>'}</div>
+        </article>`).join('')}</div>`;
+    $$('[data-select-effect]', target).forEach(button => button.addEventListener('click', async () => {
+      const effectId = button.dataset.selectEffect;
+      button.disabled = true;
+      try {
+        await api('/api/me/spawn-effects/select', { method: 'POST', body: JSON.stringify({ effectId }) });
+        toast(effectId === 'none' ? '현재 방송과 다음 방송의 이펙트를 껐습니다.' : '선택한 이펙트를 현재 방송과 다음 방송에 적용합니다.');
+        await loadSpawnEffects();
+      } catch (err) { toast(err.message, 'error'); button.disabled = false; }
+    }));
+    $$('[data-preview-effect]', target).forEach(button => button.addEventListener('click', () => {
+      const effect = data.effects.find(item => item.id === button.dataset.previewEffect);
+      if (!effect) return;
+      showModal(`<div class="eyebrow">SPAWN EFFECT PREVIEW · FREE</div><h2>${esc(effect.name)}</h2><div class="reward-preview-stage">${rewardArt(effect, 'reward-art-preview')}<strong>${esc(effect.name)}</strong><span>${esc(effect.description)}</span></div><p class="moderation-note">팔로워 ${Number(effect.threshold).toLocaleString()}명 달성 보상 · ${effect.unlocked ? '해금 완료' : '아직 잠겨 있어요'} · LANTERN LIVE 화면용 효과 미리보기</p><div class="modal-actions"><button class="btn btn-outline" id="closeRewardPreview">닫기</button>${effect.unlocked ? `<button class="btn btn-primary" id="applyRewardPreview" data-effect-id="${esc(effect.id)}">LIVE 적용</button>` : ''}</div>`);
+      $('#closeRewardPreview')?.addEventListener('click', closeModal);
+      $('#applyRewardPreview')?.addEventListener('click', async event => {
+        const id = event.currentTarget.dataset.effectId;
+        try {
+          await api('/api/me/spawn-effects/select', { method: 'POST', body: JSON.stringify({ effectId: id }) });
+          closeModal(); toast('선택한 이펙트를 현재 방송과 다음 방송에 적용합니다.'); await loadSpawnEffects();
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    }));
+  } catch (err) { target.innerHTML = `<div class="empty-state">${esc(err.message)}</div>`; }
+}
+
 async function openProfile(id) {
   try {
     const data = await api(`/api/creators/${encodeURIComponent(id)}`);
@@ -246,6 +304,7 @@ async function openProfile(id) {
       <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
         <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${state.placeId ? `<a class="btn btn-outline" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
       <div class="profile-stats"><span><strong>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
+      ${data.spawnEffects?.selectedEffect ? `<section class="profile-spawn-reward"><div class="section-heading"><div><div class="eyebrow">CREATOR REWARD</div><h2>대표 스폰 이펙트</h2></div><span class="reward-developer">Cararenato_Studio10 · FREE</span></div><div class="profile-spawn-reward-card">${rewardArt(data.spawnEffects.selectedEffect)}<div><strong>${esc(data.spawnEffects.selectedEffect.name)}</strong><p>LANTERN 팔로워 달성 보상 · ${Number(data.spawnEffects.unlockedCount || 0)}개 해금</p><small>LANTERN LIVE 영상 화면에서 표시되는 효과</small></div></div></section>` : ''}
       <section class="channel-announcements"><div class="section-heading"><div><div class="eyebrow">CREATOR UPDATES</div><h2>채널 공지</h2></div>${isOwnChannel ? '<button class="btn btn-outline" id="writeChannelAnnouncement">＋ 공지 작성</button>' : ''}</div>
         <div class="channel-announcement-list">${announcements.length ? announcements.map(a => `<article class="channel-announcement-card"><div class="channel-announcement-head"><h3>${esc(a.title)}</h3><time class="channel-announcement-meta">${esc(a.created_at)}</time></div><p class="channel-announcement-body">${esc(a.body)}</p>${isOwnChannel ? `<div class="channel-announcement-actions"><button type="button" data-delete-announcement="${esc(a.id)}">공지 삭제</button></div>` : ''}</article>`).join('') : '<div class="empty-state">아직 등록된 채널 공지가 없습니다.</div>'}</div></section>
       <div class="section-heading"><div><div class="eyebrow">CHANNEL CONTENT</div><h2>Moments</h2></div></div>
@@ -303,11 +362,11 @@ function openLive(item) {
   if (state.user && String(item.creator.userId) === String(state.user.userId)) return showStudio();
   const isSiteLive = item.transport === 'webrtc';
   showModal(`<div class="eyebrow">LIVE BROADCAST</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
-    <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div></div>
+    <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div>${item.spawnEffect ? `<div class="live-spawn-effect-overlay">${rewardArt(item.spawnEffect, 'live-reward-art')}<strong>${esc(item.spawnEffect.name)}</strong><small>CREATOR MILESTONE REWARD</small></div>` : ''}</div>
     ${isSiteLive ? '<div id="siteViewerStatus" class="live-status">방송자와 직접 연결하는 중...</div>' : (item.hlsUrl ? '<div id="hlsViewerStatus" class="live-status">OBS 영상 연결 중...</div>' : '<div id="hlsViewerStatus" class="live-status">OBS 영상 서버가 아직 연결되지 않았습니다. 방송자가 미디어 서버를 실행 중인지 확인해 주세요.</div>')}
     <div class="modal-actions">${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-primary" id="followLiveCreator">${item.creator.isFollowing ? '팔로잉' : '채널 팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
     <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
-    <p class="moderation-note">${isSiteLive ? '브라우저 화면 공유로 전달되는 라이브입니다.' : 'OBS Studio에서 송출한 영상이 HLS로 재생됩니다. 채팅은 LANTERN 플레이어의 게임 영상 위에 실시간 말풍선으로 표시됩니다.'}</p>`);
+    <p class="moderation-note">${isSiteLive ? '브라우저 화면 공유로 전달되는 라이브입니다.' : 'OBS Studio에서 송출한 영상이 HLS로 재생됩니다. 채팅은 LANTERN 플레이어의 게임 영상 위에 실시간 말풍선으로 표시됩니다.'} ${item.spawnEffect ? `선택된 ${esc(item.spawnEffect.name)} 보상 효과도 LANTERN 시청 화면에 표시됩니다.` : ''}</p>`);
   const video = $('#livePlayer');
   if (isSiteLive) {
     openSiteLiveViewer(item).catch(err => { const status = $('#siteViewerStatus'); if (status) status.textContent = err.message; });
@@ -883,7 +942,7 @@ async function showStudio() {
     <div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label">방송 제목</label><input class="field" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label">방송 소개 (선택)</label><textarea class="field" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <div class="stream-details"><strong>송출 방식: OBS Studio (RTMP)</strong><p class="moderation-note">OBS 설정 → 방송 → 서비스 사용자 지정에서 서버와 스트림 키를 입력해 송출합니다. 채팅은 LANTERN 시청 화면의 영상 위에 표시됩니다.</p></div>
+    <div class="stream-details"><strong>송출 방식: OBS Studio (RTMP)</strong><p class="moderation-note">OBS 설정 → 방송 → 서비스 사용자 지정에서 서버와 스트림 키를 입력해 송출합니다. 채팅과 선택한 스폰 이펙트는 LANTERN 시청 화면의 영상 위에 표시됩니다.</p><p class="moderation-note">스폰 이펙트 선택은 <strong>내 페이지 → 스폰 이펙트 보상</strong>에서 변경할 수 있습니다.</p></div>
     <div class="modal-actions"><button class="btn btn-primary" type="submit">OBS 방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
   $('#liveForm').addEventListener('submit', async event => {

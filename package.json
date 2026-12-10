@@ -1,6 +1,6 @@
 {
   "name": "lantern-roblox-live",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "LANTERN : Roblox Live - OBS RTMP broadcasting with MediaMTX HLS playback, live chat overlay, Roblox-connected community and Shorts-style Moments",
   "main": "server.js",

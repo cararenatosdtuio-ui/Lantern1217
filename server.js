@@ -66,6 +66,26 @@ function resolveSessionSecret() {
 const requiredSecret = resolveSessionSecret();
 const liveChatClients = new Map();
 
+// LANTERN creator rewards. Thresholds count followers inside LANTERN, not Roblox account followers.
+const SPAWN_EFFECTS = [
+  { id: 'first-light', name: '첫 번째 빛', threshold: 10, description: '작은 황금빛 별가루와 빛나는 원', symbol: '✦', art: 'gold' },
+  { id: 'blue-pulse', name: '블루 펄스', threshold: 50, description: '푸른 에너지 파동', symbol: '◉', art: 'blue' },
+  { id: 'rose-butterfly', name: '로즈 버터플라이', threshold: 100, description: '분홍빛 나비와 반짝임', symbol: '🦋', art: 'rose' },
+  { id: 'violet-thunder', name: '바이올렛 썬더', threshold: 500, description: '보라색 번개와 원형 오라', symbol: 'ϟ', art: 'violet' },
+  { id: 'sunring', name: '선링', threshold: 1000, description: '황금 태양 고리', symbol: '☼', art: 'sun' },
+  { id: 'phoenix-rising', name: '피닉스 라이징', threshold: 5000, description: '불사조 날개와 화염', symbol: '♨', art: 'fire' },
+  { id: 'violet-vortex', name: '바이올렛 보텍스', threshold: 10000, description: '보라색 우주 소용돌이', symbol: '✺', art: 'vortex' },
+  { id: 'diamond-crown', name: '다이아몬드 크라운', threshold: 50000, description: '수정 왕관과 크리스털 파편', symbol: '◇', art: 'diamond' },
+  { id: 'celestial', name: '셀레스티얼', threshold: 100000, description: '천상의 날개와 빛의 기둥', symbol: '☽', art: 'celestial' },
+  { id: 'dragon-soul', name: '드래곤 소울', threshold: 500000, description: '푸른 용의 형상과 에너지', symbol: '♢', art: 'dragon' },
+  { id: 'imperial', name: '임페리얼', threshold: 1000000, description: '흑금 왕관과 왕실 오라', symbol: '♛', art: 'imperial' },
+  { id: 'galaxy-gate', name: '갤럭시 게이트', threshold: 5000000, description: '은하 포털과 별자리', symbol: '✧', art: 'galaxy' },
+  { id: 'prism-god', name: '프리즘 갓', threshold: 10000000, description: '무지갯빛 프리즘 날개', symbol: '✵', art: 'prism' },
+  { id: 'supernova', name: '슈퍼노바', threshold: 50000000, description: '초신성 폭발과 거대한 빛의 파동', symbol: '✹', art: 'supernova' },
+  { id: 'lantern-infinity', name: 'LANTERN INFINITY', threshold: 100000000, description: '우주 포털, 거대한 날개, 오로라와 황금빛 초신성', symbol: '∞', art: 'infinity' }
+];
+const SPAWN_EFFECTS_BY_ID = new Map(SPAWN_EFFECTS.map(effect => [effect.id, effect]));
+
 const db = new DatabaseSync(path.join(DATA_DIR, 'lantern.sqlite'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
 db.exec(`
@@ -164,6 +184,18 @@ CREATE TABLE IF NOT EXISTS live_messages (
   body TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS creator_spawn_effect_unlocks (
+  user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  effect_id TEXT NOT NULL,
+  unlocked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  followers_at_unlock INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, effect_id)
+);
+CREATE TABLE IF NOT EXISTS creator_spawn_effect_preferences (
+  user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+  effect_id TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
   reporter_id TEXT NOT NULL REFERENCES users(user_id),
@@ -198,6 +230,39 @@ CREATE INDEX IF NOT EXISTS idx_support_status_created ON support_requests(status
 const liveColumns = new Set(db.prepare('PRAGMA table_info(lives)').all().map(column => column.name));
 if (!liveColumns.has('transport')) db.exec("ALTER TABLE lives ADD COLUMN transport TEXT NOT NULL DEFAULT 'webrtc'");
 if (!liveColumns.has('last_heartbeat_at')) db.exec('ALTER TABLE lives ADD COLUMN last_heartbeat_at TEXT');
+if (!liveColumns.has('spawn_effect_id')) db.exec('ALTER TABLE lives ADD COLUMN spawn_effect_id TEXT');
+function lanternFollowerCount(userId) {
+  return Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(String(userId)).count || 0);
+}
+function syncSpawnEffectUnlocks(userId, count = lanternFollowerCount(userId)) {
+  const insert = db.prepare('INSERT OR IGNORE INTO creator_spawn_effect_unlocks (user_id, effect_id, followers_at_unlock) VALUES (?, ?, ?)');
+  for (const effect of SPAWN_EFFECTS) {
+    if (count >= effect.threshold) insert.run(String(userId), effect.id, count);
+  }
+  const existingPreference = db.prepare('SELECT effect_id FROM creator_spawn_effect_preferences WHERE user_id=?').get(String(userId));
+  if (!existingPreference) {
+    const newest = SPAWN_EFFECTS.filter(effect => count >= effect.threshold).at(-1);
+    if (newest) db.prepare('INSERT INTO creator_spawn_effect_preferences (user_id, effect_id) VALUES (?, ?)').run(String(userId), newest.id);
+  } else if (existingPreference.effect_id && !db.prepare('SELECT 1 FROM creator_spawn_effect_unlocks WHERE user_id=? AND effect_id=?').get(String(userId), existingPreference.effect_id)) {
+    db.prepare("UPDATE creator_spawn_effect_preferences SET effect_id=NULL, updated_at=datetime('now') WHERE user_id=?").run(String(userId));
+  }
+  return count;
+}
+function spawnEffectState(userId) {
+  const followersCount = syncSpawnEffectUnlocks(userId);
+  const unlockedRows = db.prepare('SELECT effect_id, unlocked_at FROM creator_spawn_effect_unlocks WHERE user_id=?').all(String(userId));
+  const unlocked = new Map(unlockedRows.map(row => [row.effect_id, row.unlocked_at]));
+  const pref = db.prepare('SELECT effect_id FROM creator_spawn_effect_preferences WHERE user_id=?').get(String(userId));
+  const effects = SPAWN_EFFECTS.map(effect => ({ ...effect, free: true, unlocked: unlocked.has(effect.id), unlockedAt: unlocked.get(effect.id) || null }));
+  const selectedEffect = SPAWN_EFFECTS_BY_ID.get(pref?.effect_id) || null;
+  const nextReward = SPAWN_EFFECTS.find(effect => !unlocked.has(effect.id)) || null;
+  return { developer: 'Cararenato_Studio10', followersCount, unlockedCount: unlocked.size, selectedEffectId: selectedEffect?.id || null, selectedEffect, nextReward, effects, allUnlocked: unlocked.size === SPAWN_EFFECTS.length };
+}
+function publicSpawnEffect(effectId) {
+  const effect = effectId ? SPAWN_EFFECTS_BY_ID.get(effectId) : null;
+  return effect ? { id: effect.id, name: effect.name, symbol: effect.symbol, art: effect.art, threshold: effect.threshold } : null;
+}
+
 const videoColumns = new Set(db.prepare('PRAGMA table_info(videos)').all().map(column => column.name));
 if (!videoColumns.has('source')) db.exec("ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'other'");
 if (!videoColumns.has('original_name')) db.exec("ALTER TABLE videos ADD COLUMN original_name TEXT NOT NULL DEFAULT ''");
@@ -543,7 +608,9 @@ app.get('/api/creators/:id', async (req, res) => {
   const announcements = db.prepare(`SELECT id, title, body, created_at FROM channel_announcements WHERE creator_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.user_id);
   const lanternFollowersCount = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(user.user_id).count);
   const isFollowing = Boolean(req.session.userId && db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, user.user_id));
-  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id), lanternFollowersCount, isFollowing }, videos, lives, announcements });
+  const rewards = spawnEffectState(user.user_id);
+  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id), lanternFollowersCount, isFollowing }, videos, lives, announcements,
+    spawnEffects: { developer: rewards.developer, unlockedCount: rewards.unlockedCount, selectedEffect: rewards.selectedEffect } });
 });
 
 app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
@@ -555,6 +622,7 @@ app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
   if (existing) db.prepare('DELETE FROM creator_follows WHERE follower_id=? AND creator_id=?').run(req.session.userId, req.params.id);
   else db.prepare('INSERT INTO creator_follows (follower_id, creator_id) VALUES (?, ?)').run(req.session.userId, req.params.id);
   const count = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(req.params.id).count);
+  syncSpawnEffectUnlocks(req.params.id, count);
   res.json({ following: !existing, followersCount: count });
 });
 
@@ -564,6 +632,23 @@ app.get('/api/me/following', requireAuth, (req, res) => {
     FROM creator_follows f JOIN users u ON u.user_id=f.creator_id
     WHERE f.follower_id=? ORDER BY f.created_at DESC LIMIT 100`).all(req.session.userId);
   res.json({ items: rows.map(row => ({ ...safeUser(row), followedAt: row.created_at, lanternFollowersCount: Number(row.lantern_followers_count || 0) })) });
+});
+
+app.get('/api/me/spawn-effects', requireAuth, (req, res) => {
+  res.json(spawnEffectState(req.session.userId));
+});
+
+app.post('/api/me/spawn-effects/select', requireAuth, requireCsrf, (req, res) => {
+  const effectId = req.body.effectId === 'none' || req.body.effectId == null ? null : String(req.body.effectId);
+  if (effectId && !SPAWN_EFFECTS_BY_ID.has(effectId)) return res.status(400).json({ error: '올바르지 않은 이펙트입니다.' });
+  const state = spawnEffectState(req.session.userId);
+  if (effectId && !state.effects.some(effect => effect.id === effectId && effect.unlocked)) {
+    return res.status(403).json({ error: '아직 해금하지 않은 이펙트입니다. LANTERN 팔로워 목표를 달성하세요.' });
+  }
+  db.prepare("INSERT INTO creator_spawn_effect_preferences (user_id, effect_id, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET effect_id=excluded.effect_id, updated_at=datetime('now')").run(req.session.userId, effectId);
+  // Apply immediately to an active session as well as future broadcasts.
+  db.prepare("UPDATE lives SET spawn_effect_id=? WHERE creator_id=? AND status IN ('starting','live')").run(effectId, req.session.userId);
+  res.json({ ok: true, selectedEffect: publicSpawnEffect(effectId), appliedToActiveLive: true });
 });
 
 app.post('/api/channel-announcements', requireAuth, requireCsrf, announcementLimiter, (req, res) => {
@@ -808,14 +893,14 @@ app.get('/api/live', (req, res) => {
   expireStaleSiteLives();
   db.prepare("DELETE FROM live_viewers WHERE last_seen_at < datetime('now','-45 seconds')").run();
   db.prepare("DELETE FROM live_signals WHERE created_at < datetime('now','-10 minutes')").run();
-  const rows = db.prepare(`SELECT l.id, l.creator_id, l.title, l.description, l.status, l.created_at, l.transport, l.stream_path,
+  const rows = db.prepare(`SELECT l.id, l.creator_id, l.title, l.description, l.status, l.created_at, l.transport, l.stream_path, l.spawn_effect_id,
       u.username, u.display_name, u.avatar_url,
       (SELECT COUNT(*) FROM live_viewers v WHERE v.live_id=l.id AND v.last_seen_at >= datetime('now','-45 seconds')) AS viewer_count,
       (SELECT 1 FROM creator_follows f WHERE f.creator_id=l.creator_id AND f.follower_id=?) AS creator_followed
     FROM lives l JOIN users u ON u.user_id=l.creator_id
     WHERE l.status IN ('starting','live') ORDER BY l.created_at DESC LIMIT 40`).all(req.session.userId || '');
   res.json({ items: rows.map(l => ({
-    id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport,
+    id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport, spawnEffect: publicSpawnEffect(l.spawn_effect_id),
     viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
     hlsUrl: l.transport === 'rtmp' && mediaServerConfig().hlsConfigured ? `${hlsBase()}/${l.stream_path}/index.m3u8` : null,
     creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: Boolean(l.creator_followed) }
@@ -824,8 +909,8 @@ app.get('/api/live', (req, res) => {
 
 app.get('/api/me/live', requireAuth, (req, res) => {
   expireStaleSiteLives();
-  const live = db.prepare("SELECT id, title, description, status, transport, created_at FROM lives WHERE creator_id=? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 1").get(req.session.userId);
-  res.json({ live: live || null });
+  const live = db.prepare("SELECT id, title, description, status, transport, created_at, spawn_effect_id FROM lives WHERE creator_id=? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 1").get(req.session.userId);
+  res.json({ live: live ? { ...live, spawnEffect: publicSpawnEffect(live.spawn_effect_id) } : null });
 });
 
 // OBS is the selected broadcast workflow. The app creates a protected RTMP path
@@ -848,11 +933,12 @@ app.post('/api/live', requireAuth, requireCsrf, async (req, res) => {
   const id = makeId(10);
   const publishKey = crypto.randomBytes(24).toString('base64url');
   const streamPath = `live/${id}`;
-  db.prepare(`INSERT INTO lives (id, creator_id, title, description, stream_path, publish_key_hash, transport, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'starting')`).run(id, req.session.userId, title, description, streamPath, sha256(publishKey), transport);
+  const rewardState = spawnEffectState(req.session.userId);
+  const spawnEffectId = rewardState.selectedEffectId;
+  db.prepare("INSERT INTO lives (id, creator_id, title, description, stream_path, publish_key_hash, transport, status, spawn_effect_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?)").run(id, req.session.userId, title, description, streamPath, sha256(publishKey), transport, spawnEffectId);
 
   res.status(201).json({
-    ok: true, id, title, transport,
+    ok: true, id, title, transport, spawnEffect: publicSpawnEffect(spawnEffectId),
     rtmpServer: obsServerAddress(config),
     streamKey: `${streamPath}?user=lantern&pass=${publishKey}`,
     playbackUrl: obsPlaybackAddress(streamPath, config),

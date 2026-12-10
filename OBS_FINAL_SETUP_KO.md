@@ -1,4 +1,4 @@
-# LANTERN : Roblox Live — OBS 스트림 키 최종 설정 (v1.1.0)
+# LANTERN : Roblox Live — OBS 스트림 키 최종 설정 (v1.6.0)
 
 이 버전의 라이브 방송 기본 방식은 **OBS Studio → 사용자 지정 RTMP 서버 → LANTERN 발급 스트림 키**입니다. 방송 방을 만들면 스트림 키가 즉시 발급됩니다. 기존에 사이트 방송(WebRTC)으로 생성한 진행 중 세션도 `방송 설정 → OBS 방식으로 전환하고 스트림 키 발급`으로 같은 세션을 RTMP 방식으로 전환할 수 있습니다.
 
