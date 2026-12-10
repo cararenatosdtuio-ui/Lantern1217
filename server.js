@@ -635,7 +635,7 @@ app.get('/api/banners', (req, res) => {
 });
 
 app.get('/api/creators/:id/support', (req, res) => {
-  if (!/^\\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
+  if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
   const row = db.prepare('SELECT roblox_gamepass_id FROM creator_public_settings WHERE user_id=?').get(req.params.id);
   if (!row?.roblox_gamepass_id) return res.status(404).json({ error: '이 크리에이터는 아직 Roblox 후원 게임 패스를 등록하지 않았습니다.' });
   res.json({ gamepassId: row.roblox_gamepass_id, purchaseUrl: `https://www.roblox.com/game-pass/${encodeURIComponent(row.roblox_gamepass_id)}` });
@@ -645,7 +645,7 @@ app.post('/api/me/creator-settings', requireAuth, requireCsrf, (req, res) => {
   const bannerTitle = cleanText(req.body.bannerTitle, 60);
   const bannerDescription = cleanText(req.body.bannerDescription, 160);
   const rawPassId = String(req.body.robloxGamepassId ?? '').trim();
-  if (rawPassId && !/^\\d{1,20}$/.test(rawPassId)) return res.status(400).json({ error: '게임 패스 ID는 숫자만 입력하세요.' });
+  if (rawPassId && !/^\d{1,20}$/.test(rawPassId)) return res.status(400).json({ error: '게임 패스 ID는 숫자만 입력하세요.' });
   db.prepare(`INSERT INTO creator_public_settings (user_id, banner_title, banner_description, roblox_gamepass_id, updated_at)
     VALUES (?, ?, ?, ?, datetime('now'))
     ON CONFLICT(user_id) DO UPDATE SET banner_title=excluded.banner_title,
