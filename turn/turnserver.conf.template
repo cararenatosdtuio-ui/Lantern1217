@@ -1,0 +1,22 @@
+# LANTERN self-hosted TURN server (Coturn)
+# Generated locally by scripts/Start-LanternTurn.ps1. Do not commit turnserver.conf.
+listening-port=3478
+relay-ip=10.250.0.10
+external-ip=__PUBLIC_IPV4__/10.250.0.10
+min-port=49160
+max-port=49200
+fingerprint
+use-auth-secret
+static-auth-secret=__TURN_SHARED_SECRET__
+realm=lantern-live
+server-name=lantern-live
+no-cli
+no-multicast-peers
+no-loopback-peers
+no-tls
+stale-nonce=600
+max-bps=5000000
+bps-capacity=20000000
+user-quota=12
+total-quota=100
+simple-log

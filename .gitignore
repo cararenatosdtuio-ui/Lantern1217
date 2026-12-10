@@ -6,3 +6,8 @@ node_modules/
 !.data/.keep
 .DS_Store
 npm-debug.log*
+
+# Self-hosted TURN secrets and generated Coturn config
+.env.turn
+.env.turn.render
+turn/turnserver.conf

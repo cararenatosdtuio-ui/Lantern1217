@@ -11,7 +11,7 @@ LANTERN은 Roblox 크리에이터가 채널을 운영하고, 웹사이트에서 
 - 게임 소리는 Windows/브라우저 화면 공유 선택 창에서 오디오 공유를 켜야 전달됩니다. 마이크는 자동 요청하지 않습니다.
 - HTTPS와 Roblox 로그인이 필요하며, 기존 Roblox 팔로워 100명 자격 조건을 유지합니다.
 - 기본 동시 시청자 제한은 3명입니다. P2P 방식이므로 시청자 수가 늘수록 방송자 PC의 업로드 대역폭이 증가합니다.
-- 일부 NAT/공유기 환경에서는 TURN 중계 서버가 추가로 필요합니다. `.env.example`에 있는 `METERED_TURN_CREDENTIALS_URL` 또는 `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`을 설정할 수 있습니다.
+- 일부 NAT/공유기 환경에서는 TURN 중계 서버가 필요합니다. v1.8.0은 외부 TURN 업체 대신 방송자 Windows PC에서 Coturn을 직접 운영하는 방식을 지원합니다. `docs/SELF_HOSTED_TURN_KO.md`를 참고하세요.
 
 ## 스폰 이펙트 보상
 
@@ -37,3 +37,8 @@ LANTERN은 Roblox 크리에이터가 채널을 운영하고, 웹사이트에서 
 
 - `npm run check`: 서버와 클라이언트 JavaScript 구문 검사
 - 원격 WebRTC 송수신은 서로 다른 네트워크의 브라우저 2개 이상에서 실기기 검증이 필요합니다.
+
+
+## v1.8.0 — 자체 무료 TURN 서버
+
+Windows 11 방송자 PC에서 Coturn을 직접 운영하는 구성을 추가했습니다. 자세한 설치/포트포워딩 절차는 `docs/SELF_HOSTED_TURN_KO.md`와 `README_v1.8_SELF_HOSTED_TURN_KO.md`를 참고하세요. TURN 공유 비밀키 및 생성된 Coturn 설정 파일은 GitHub 업로드에서 제외됩니다.

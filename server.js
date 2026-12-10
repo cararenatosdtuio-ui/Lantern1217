@@ -4,6 +4,7 @@ require('dotenv').config();
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 const express = require('express');
 const session = require('express-session');
@@ -227,6 +228,11 @@ CREATE TABLE IF NOT EXISTS support_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_support_status_created ON support_requests(status, created_at DESC);
 `);
+db.exec(`CREATE TABLE IF NOT EXISTS live_runtime_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);`);
 const liveColumns = new Set(db.prepare('PRAGMA table_info(lives)').all().map(column => column.name));
 if (!liveColumns.has('transport')) db.exec("ALTER TABLE lives ADD COLUMN transport TEXT NOT NULL DEFAULT 'webrtc'");
 if (!liveColumns.has('last_heartbeat_at')) db.exec('ALTER TABLE lives ADD COLUMN last_heartbeat_at TEXT');
@@ -938,34 +944,32 @@ function expireStaleSiteLives() {
   for (const row of expired) expireStaleSiteLive(row.id);
   db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE transport='webrtc' AND status='starting' AND created_at < datetime('now','-5 minutes')").run();
 }
-let turnCredentialCache = { expiresAt: 0, servers: [] };
-async function getIceServers() {
+async function getIceServers({ preferLocal = false } = {}) {
   const servers = [{ urls: process.env.STUN_URL || 'stun:stun.l.google.com:19302' }];
-  const turnUrls = String(process.env.TURN_URLS || '').split(',').map(value => value.trim()).filter(Boolean);
-  if (turnUrls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
-    servers.push({ urls: turnUrls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
-  }
+  const sharedSecret = String(process.env.TURN_SHARED_SECRET || '').trim();
+  const configuredUrls = String(process.env.TURN_URLS || '').split(',').map(value => value.trim()).filter(Boolean);
+  const registered = db.prepare("SELECT value FROM live_runtime_settings WHERE key='turn_public_host' AND updated_at >= datetime('now','-10 minutes')").get();
+  const publicHost = String(process.env.TURN_PUBLIC_HOST || registered?.value || '').trim();
+  const registeredLocal = db.prepare("SELECT value FROM live_runtime_settings WHERE key='turn_local_host' AND updated_at >= datetime('now','-10 minutes')").get();
+  const localHost = String(registeredLocal?.value || '').trim();
+  const selectedHost = preferLocal && net.isIP(localHost) === 4 ? localHost : publicHost;
+  const turnUrls = configuredUrls.length ? configuredUrls : (net.isIP(selectedHost) === 4 ? [
+    `turn:${selectedHost}:3478?transport=udp`,
+    `turn:${selectedHost}:3478?transport=tcp`
+  ] : []);
 
-  // Metered Open Relay can issue short-lived TURN credentials. Keep the API key
-  // on the server: the browser only receives the temporary ICE server records.
-  const credentialsUrl = String(process.env.METERED_TURN_CREDENTIALS_URL || '').trim();
-  if (credentialsUrl) {
-    if (turnCredentialCache.expiresAt > Date.now() && turnCredentialCache.servers.length) {
-      return [...servers, ...turnCredentialCache.servers];
-    }
-    try {
-      const response = await fetch(credentialsUrl, { signal: AbortSignal.timeout(6000) });
-      if (!response.ok) throw new Error(`TURN credentials endpoint returned HTTP ${response.status}`);
-      const payload = await response.json();
-      const list = Array.isArray(payload) ? payload : (Array.isArray(payload.iceServers) ? payload.iceServers : []);
-      const valid = list.filter(entry => entry && (typeof entry.urls === 'string' || (Array.isArray(entry.urls) && entry.urls.length)));
-      if (!valid.length) throw new Error('TURN credentials endpoint returned no ICE servers');
-      turnCredentialCache = { expiresAt: Date.now() + 5 * 60_000, servers: valid };
-      return [...servers, ...valid];
-    } catch (error) {
-      console.error('TURN credentials could not be loaded; falling back to STUN/direct ICE:', cleanText(error.message, 240));
-      if (turnCredentialCache.servers.length) return [...servers, ...turnCredentialCache.servers];
-    }
+  // Self-hosted Coturn: issue short-lived TURN REST credentials. The shared
+  // secret stays on Render and the Windows TURN host; only expiring credentials
+  // are sent to browsers. Coturn validates them using use-auth-secret.
+  if (sharedSecret.length >= 32 && turnUrls.length) {
+    const ttlSeconds = Math.max(300, Math.min(86400, Number(process.env.TURN_CREDENTIAL_TTL_SECONDS) || 3600));
+    const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const username = `${expiry}:lantern-live`;
+    const credential = crypto.createHmac('sha1', sharedSecret).update(username).digest('base64');
+    servers.push({ urls: turnUrls, username, credential });
+  } else if (turnUrls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+    // Optional static credentials for local diagnostics only.
+    servers.push({ urls: turnUrls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
   }
   return servers;
 }
@@ -985,13 +989,40 @@ function pruneLiveSignals(liveId) {
 
 // Browser-native live sessions: only signaling passes through this server.
 // Audio/video uses direct WebRTC peer-to-peer connections (no server transcoding).
+// The Windows Coturn host registers its current public IPv4 address here.
+// Authentication uses the same high-entropy secret as Coturn's REST credential mode.
+app.post('/api/internal/turn/register', (req, res) => {
+  const expectedSecret = String(process.env.TURN_SHARED_SECRET || '').trim();
+  const suppliedSecret = String(req.get('x-lantern-turn-secret') || '').trim();
+  if (expectedSecret.length < 32 || suppliedSecret.length !== expectedSecret.length) {
+    return res.status(401).json({ error: 'TURN registration is not configured or unauthorized.' });
+  }
+  const expected = Buffer.from(expectedSecret, 'utf8');
+  const supplied = Buffer.from(suppliedSecret, 'utf8');
+  if (!crypto.timingSafeEqual(expected, supplied)) {
+    return res.status(401).json({ error: 'TURN registration is unauthorized.' });
+  }
+  const host = String(req.body?.host || '').trim();
+  if (net.isIP(host) !== 4 || /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host)) {
+    return res.status(400).json({ error: 'A public IPv4 address is required.' });
+  }
+  const localHost = String(req.body?.localHost || '').trim();
+  db.prepare(`INSERT INTO live_runtime_settings (key, value, updated_at) VALUES ('turn_public_host', ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')`).run(host);
+  if (net.isIP(localHost) === 4 && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(localHost)) {
+    db.prepare(`INSERT INTO live_runtime_settings (key, value, updated_at) VALUES ('turn_local_host', ?, datetime('now'))
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')`).run(localHost);
+  }
+  res.json({ ok: true, registered: true });
+});
+
 app.post('/api/live/:id/start', requireAuth, requireCsrf, async (req, res) => {
   const followersCount = await getFollowerCount(req.session.userId);
   if (followersCount === null) return res.status(503).json({ error: 'Roblox 팔로워 수를 확인할 수 없어 방송을 시작할 수 없습니다.' });
   if (followersCount < MIN_LIVE_FOLLOWERS) return res.status(403).json({ error: `라이브 방송은 Roblox 팔로워 ${MIN_LIVE_FOLLOWERS}명 이상부터 가능합니다. 현재 ${followersCount.toLocaleString()}명입니다.` });
   const result = db.prepare("UPDATE lives SET status='live', last_heartbeat_at=datetime('now') WHERE id=? AND creator_id=? AND transport='webrtc' AND status IN ('starting','live')").run(req.params.id, req.session.userId);
   if (!result.changes) return res.status(404).json({ error: '시작 대기 중인 사이트 방송을 찾지 못했습니다.' });
-  const iceServers = await getIceServers();
+  const iceServers = await getIceServers({ preferLocal: true });
   res.json({ ok: true, iceServers, turnAvailable: hasTurnServer(iceServers) });
 });
 

@@ -6,7 +6,7 @@ Render 배포는 저장소의 `render.yaml`을 사용합니다. Roblox OAuth의 
 
 ## 네트워크
 
-시그널링과 채팅은 HTTPS API/SSE를 사용합니다. 영상과 오디오는 WebRTC P2P로 전송합니다. 기본 STUN 서버를 사용하며, 일부 NAT/회사망/통신사 공유기에서는 TURN 중계 서버가 필요합니다. TURN이 필요한 환경에서는 `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`을 설정하세요. 기본 동시 시청자 수는 3명입니다.
+시그널링과 채팅은 HTTPS API/SSE를 사용합니다. 영상과 오디오는 WebRTC P2P로 전송합니다. 기본 STUN 서버를 사용하며, 일부 NAT/회사망/통신사 공유기에서는 TURN 중계 서버가 필요합니다. v1.8.0에서는 방송자 Windows PC에서 Coturn을 직접 실행하고 `TURN_SHARED_SECRET` 환경 변수로 임시 접속 자격증명을 발급합니다. 설치 및 공유기 포트포워딩은 `SELF_HOSTED_TURN_KO.md`를 참고하세요. 기본 동시 시청자 수는 3명입니다.
 
 ## 데이터 저장
 

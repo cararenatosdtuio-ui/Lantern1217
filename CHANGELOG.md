@@ -1,3 +1,8 @@
+## v1.8.0 — Self-hosted free Coturn TURN relay
+- Add Windows 11 Coturn Docker Compose server and automated public-IP registration.
+- Issue short-lived Coturn REST credentials from LANTERN using TURN_SHARED_SECRET.
+- Keep OBS/RTMP out of the browser screen-share WebRTC flow.
+
 # Changelog
 
 ## 1.7.0 - 2026-12-10

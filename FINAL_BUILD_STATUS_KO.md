@@ -14,3 +14,6 @@
 - STUN으로 연결되지 않는 NAT/방화벽 환경에는 별도 TURN 중계 설정이 필요할 수 있습니다.
 - Render Free 파일 시스템은 영구 저장소가 아니므로 SQLite 및 업로드 미디어를 장기 보존하지 못할 수 있습니다.
 - 스폰 이펙트는 LANTERN 시청 페이지의 시각 효과이며 Roblox 인벤토리에 지급되는 아이템이 아닙니다.
+
+## v1.8.0 자체 TURN 서버 상태
+Coturn을 Windows 11 PC에서 직접 실행하고, LANTERN 서버에 공인 IP를 주기적으로 등록하는 코드를 추가했습니다. 실제 외부 접속 성공에는 Render의 `TURN_SHARED_SECRET` 환경 변수 설정, Docker Desktop 실행, PC 방화벽 및 공유기 포트포워딩이 필요합니다. 이 환경의 공유기 설정과 외부 UDP 연결 테스트는 아직 수행되지 않았습니다.

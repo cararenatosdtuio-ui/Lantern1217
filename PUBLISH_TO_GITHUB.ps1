@@ -14,11 +14,12 @@ function Invoke-Git {
 
 try {
     Write-Host '================================================' -ForegroundColor Cyan
-    Write-Host '  LANTERN : Roblox Live - v1.7.0 GitHub Publisher' -ForegroundColor Cyan
+    Write-Host '  LANTERN : Roblox Live - v1.8.0 GitHub Publisher' -ForegroundColor Cyan
     Write-Host '================================================' -ForegroundColor Cyan
     Write-Host ''
     Write-Host 'Target: https://github.com/cararenatosdtuio-ui/Lantern1217'
     Write-Host 'The clone is created in the Windows TEMP folder.'
+    Write-Host 'Local TURN secrets and generated turnserver.conf are excluded from GitHub.'
     Write-Host '.env, .data, node_modules, and credential/private-key files are excluded.'
     Write-Host 'Git Credential Manager may open a browser for GitHub sign-in.'
     Write-Host ''
@@ -35,7 +36,7 @@ try {
         $sourceDir, $workDir,
         '/MIR', '/R:2', '/W:1',
         '/XD', '.git', '.data', 'node_modules',
-        '/XF', '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx'
+        '/XF', '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', 'turnserver.conf'
     )
     & robocopy @robocopyArgs | Out-Host
     $robocopyExit = $LASTEXITCODE
@@ -59,7 +60,7 @@ try {
         if ($diffExit -eq 1) {
             Invoke-Git -GitArgs @('config', 'user.name', 'LANTERN Project Publisher')
             Invoke-Git -GitArgs @('config', 'user.email', 'lantern-project-publisher@users.noreply.github.com')
-            Invoke-Git -GitArgs @('commit', '-m', 'Release LANTERN Live browser screen-share WebRTC v1.7.0')
+            Invoke-Git -GitArgs @('commit', '-m', 'Release LANTERN Live browser screen-share with self-hosted Coturn TURN v1.8.0')
         } elseif ($diffExit -eq 0) {
             Write-Host 'No file changes detected; the remote branch already matches this package.'
         } else {
