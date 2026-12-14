@@ -499,7 +499,7 @@ function openSiteBroadcastStudio(live) {
     <p class="modal-sub">Roblox 게임 창을 선택하면 이 사이트가 화면을 직접 방송합니다. 외부 방송 프로그램이나 스트림 키는 필요하지 않습니다.</p>
     <div class="live-video-stage"><video id="siteHostPreview" class="video-player" autoplay muted playsinline></video><div id="siteHostChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div></div>
     <div id="siteHostStatus" class="live-status">방송 방이 만들어졌어요. 아래 버튼을 눌러 Roblox 게임 창을 선택하세요.</div>
-    <div class="stream-details"><strong>방송 정보</strong><p class="moderation-note">${esc(live.title)} · 최대 동시 시청 ${Number(live.maxViewers || state.maxLiveViewers)}명</p><p class="moderation-note">시청자 채팅은 방송 영상 위에 실시간 말풍선으로 표시됩니다.</p><p class="moderation-note">화면 선택 창에서 <strong>Roblox 게임 창</strong>을 고르세요. 게임 소리 공유 옵션이 보이면 함께 켜 주세요. 마이크 권한을 허용하지 않아도 화면 방송은 시작할 수 있습니다.</p></div>
+    <div class="stream-details"><strong>방송 정보</strong><p class="moderation-note">${esc(live.title)} · 최대 동시 시청 ${Number(live.maxViewers || state.maxLiveViewers)}명</p><p class="moderation-note">시청자 채팅은 방송 영상 위에 실시간 말풍선으로 표시됩니다.</p><label class="form-label" for="broadcastSourceMode">방송 소스</label><select class="field" id="broadcastSourceMode"><option value="game">Roblox 게임 화면 직접 공유</option><option value="obs">OBS Studio 프로젝터 화면 공유 (베타)</option></select><div id="obsProjectorGuide" class="moderation-note hidden"><strong>OBS 프로젝터 연결 방법</strong><br>1. OBS에서 게임 캡처·웹캠·오버레이 장면을 준비하세요.<br>2. OBS 메뉴의 보기 → 프로젝터(미리 보기) → 전체 화면 프로젝터를 선택하세요.<br>3. 아래 화면 선택 창에서 프로젝터가 표시된 모니터 전체를 선택하고, 오디오 공유 옵션이 있으면 켜세요.<br><br>이 방식은 OBS 합성 화면을 Cararenato Live가 화면 공유로 전달합니다. OBS 스트림 키/RTMP 직접 송출 방식은 아직 지원하지 않습니다.</div><p class="moderation-note" id="broadcastSourceHint">화면 선택 창에서 Roblox 게임 창을 고르세요. 게임 소리 공유 옵션이 보이면 함께 켜 주세요. 마이크 권한을 허용하지 않아도 화면 방송은 시작할 수 있습니다.</p></div>
     <div class="site-live-controls"><button class="btn btn-primary" id="startScreenLive">Roblox 게임 화면 공유로 방송 시작</button></div>
     <div class="modal-actions"><button class="btn btn-outline" id="endSiteLive">방송 종료</button></div>
     <p class="moderation-note">Roblox 게임 창을 선택해 주세요. 채팅 오버레이는 CARARENATO 시청 화면의 게임 영상 위에 표시됩니다. Roblox 게임 클라이언트 자체 화면에 직접 삽입되는 것은 아닙니다. HTTPS 환경이 필요하고, 브라우저 탭을 닫거나 화면 공유를 중지하면 방송이 종료됩니다.</p>`);
@@ -655,6 +655,18 @@ function openSiteBroadcastStudio(live) {
       toast(err.message || '카메라 또는 마이크를 사용할 수 없습니다.', 'error');
     }
   }
+  const sourceMode = $('#broadcastSourceMode');
+  const obsGuide = $('#obsProjectorGuide');
+  const sourceHint = $('#broadcastSourceHint');
+  const startScreenButton = $('#startScreenLive');
+  sourceMode?.addEventListener('change', () => {
+    const obsSelected = sourceMode.value === 'obs';
+    obsGuide?.classList.toggle('hidden', !obsSelected);
+    if (sourceHint) sourceHint.textContent = obsSelected
+      ? 'OBS 프로젝터가 표시된 모니터 전체를 선택하세요. 화면 공유 중에는 OBS 프로젝터를 닫거나 최소화하지 마세요.'
+      : '화면 선택 창에서 Roblox 게임 창을 고르세요. 게임 소리 공유 옵션이 보이면 함께 켜 주세요.';
+    if (startScreenButton) startScreenButton.textContent = obsSelected ? 'OBS 프로젝터 화면 공유 시작' : 'Roblox 게임 화면 공유로 방송 시작';
+  });
   $('#startScreenLive').addEventListener('click', () => beginCapture());
   $('#endSiteLive').addEventListener('click', async () => {
     await stopServerSession();
