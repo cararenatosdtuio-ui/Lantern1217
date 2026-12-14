@@ -5,7 +5,7 @@
   "description": "LANTERN : Roblox Live - browser screen-share WebRTC live streaming with self-hosted Coturn TURN relay, live chat and creator rewards",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --experimental-sqlite server.js",
     "dev": "node --watch server.js",
     "check": "node --check server.js && node --check public/app.js"
   },
