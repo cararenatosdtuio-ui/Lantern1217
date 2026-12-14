@@ -240,6 +240,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS live_runtime_settings (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );`);
+
+db.exec(`CREATE TABLE IF NOT EXISTS obs_stream_keys (
+  user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+  key_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  rotated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);`);
+
 const liveColumns = new Set(db.prepare('PRAGMA table_info(lives)').all().map(column => column.name));
 if (!liveColumns.has('transport')) db.exec("ALTER TABLE lives ADD COLUMN transport TEXT NOT NULL DEFAULT 'webrtc'");
 if (!liveColumns.has('last_heartbeat_at')) db.exec('ALTER TABLE lives ADD COLUMN last_heartbeat_at TEXT');
@@ -565,6 +573,25 @@ async function getFollowerCount(userId, { forceRefresh = false } = {}) {
     return count;
   } catch { return forceRefresh ? null : (cached && Date.now() - cached.at < 5 * 60_000 ? cached.count : null); }
 }
+
+
+// Per-account OBS stream-key vault. Raw keys are returned only once and are never stored.
+app.get('/api/me/obs-key', requireAuth, (req, res) => {
+  const row = db.prepare('SELECT created_at, rotated_at FROM obs_stream_keys WHERE user_id=?').get(req.session.userId);
+  const ingestUrl = String(process.env.OBS_RTMP_SERVER || '').trim();
+  res.json({ issued: Boolean(row), createdAt: row?.created_at || null, rotatedAt: row?.rotated_at || null, ingestConfigured: Boolean(ingestUrl), serverUrl: ingestUrl || null, protocol: 'RTMP' });
+});
+app.post('/api/me/obs-key', requireAuth, requireCsrf, authLimiter, (req, res) => {
+  const key = 'lantern_' + crypto.randomBytes(32).toString('base64url');
+  const keyHash = sha256(key);
+  db.prepare(`INSERT INTO obs_stream_keys (user_id, key_hash, created_at, rotated_at) VALUES (?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET key_hash=excluded.key_hash, rotated_at=datetime('now')`).run(req.session.userId, keyHash);
+  res.status(201).json({ ok: true, streamKey: key, serverUrl: String(process.env.OBS_RTMP_SERVER || '').trim() || null, ingestConfigured: Boolean(String(process.env.OBS_RTMP_SERVER || '').trim()), warning: '이 키는 지금 한 번만 표시됩니다. 안전한 곳에 보관하세요.' });
+});
+app.delete('/api/me/obs-key', requireAuth, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM obs_stream_keys WHERE user_id=?').run(req.session.userId);
+  res.json({ ok: true });
+});
 
 app.get('/api/me/live-eligibility', requireAuth, async (req, res) => {
   const followersCount = await getFollowerCount(req.session.userId);
