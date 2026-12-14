@@ -67,7 +67,7 @@ function resolveSessionSecret() {
 const requiredSecret = resolveSessionSecret();
 const liveChatClients = new Map();
 
-// LANTERN creator rewards. Thresholds count followers inside LANTERN, not Roblox account followers.
+// CARARENATO creator rewards. Thresholds count followers inside CARARENATO, not Roblox account followers.
 const SPAWN_EFFECTS = [
   { id: 'first-light', name: '첫 번째 빛', threshold: 10, description: '작은 황금빛 별가루와 빛나는 원', symbol: '✦', art: 'gold' },
   { id: 'blue-pulse', name: '블루 펄스', threshold: 50, description: '푸른 에너지 파동', symbol: '◉', art: 'blue' },
@@ -83,7 +83,7 @@ const SPAWN_EFFECTS = [
   { id: 'galaxy-gate', name: '갤럭시 게이트', threshold: 5000000, description: '은하 포털과 별자리', symbol: '✧', art: 'galaxy' },
   { id: 'prism-god', name: '프리즘 갓', threshold: 10000000, description: '무지갯빛 프리즘 날개', symbol: '✵', art: 'prism' },
   { id: 'supernova', name: '슈퍼노바', threshold: 50000000, description: '초신성 폭발과 거대한 빛의 파동', symbol: '✹', art: 'supernova' },
-  { id: 'lantern-infinity', name: 'LANTERN INFINITY', threshold: 100000000, description: '우주 포털, 거대한 날개, 오로라와 황금빛 초신성', symbol: '∞', art: 'infinity' }
+  { id: 'lantern-infinity', name: 'CARARENATO INFINITY', threshold: 100000000, description: '우주 포털, 거대한 날개, 오로라와 황금빛 초신성', symbol: '∞', art: 'infinity' }
 ];
 const SPAWN_EFFECTS_BY_ID = new Map(SPAWN_EFFECTS.map(effect => [effect.id, effect]));
 
@@ -433,13 +433,13 @@ function oauthFailurePage(res, { title = 'Roblox 로그인에 실패했어요', 
   const safeCode = escapeHtml(code);
   const safeDetail = escapeHtml(detail);
   return res.status(status).type('html').send(`<!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090a12"><title>${safeTitle} · LANTERN</title>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090a12"><title>${safeTitle} · CARARENATO</title>
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -10%,#28204c 0,transparent 48%),#090a12;color:#f5f6fb;font:15px/1.7 system-ui,-apple-system,"Noto Sans KR",sans-serif;display:grid;place-items:center;padding:24px}.card{width:min(100%,650px);padding:36px;border:1px solid #353047;border-radius:24px;background:rgba(18,19,31,.96);box-shadow:0 28px 90px #0008}.brand{font-size:13px;font-weight:800;letter-spacing:3px;color:#b7a3ff}.mark{width:54px;height:54px;border-radius:17px;display:grid;place-items:center;background:linear-gradient(140deg,#9b7aff,#5948c9);font-size:29px;margin:26px 0 18px;box-shadow:0 12px 35px #7656ff55}h1{font-size:27px;line-height:1.3;margin:0 0 12px}p{color:#b7b8c9;margin:0 0 18px}.hint{border:1px solid #4c426d;background:#211d35;border-radius:13px;padding:16px;margin:20px 0;color:#e2dcff}.code{font:12px ui-monospace,monospace;color:#a99aff;overflow-wrap:anywhere}.detail{font-size:13px;color:#9295a9;overflow-wrap:anywhere}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}a{display:inline-flex;text-decoration:none;border-radius:12px;padding:11px 17px;font-weight:700}.primary{background:linear-gradient(110deg,#8d6aff,#6c61e9);color:white}.secondary{border:1px solid #48465a;color:#dedaf0}.foot{font-size:12px;color:#777a91;margin-top:26px}
-</style></head><body><main class="card"><div class="brand">✦ LANTERN : ROBLOX LIVE</div><div class="mark">!</div><h1>${safeTitle}</h1><p>${safeMessage}</p>
+</style></head><body><main class="card"><div class="brand">✦ CARARENATO : ROBLOX LIVE</div><div class="mark">!</div><h1>${safeTitle}</h1><p>${safeMessage}</p>
 <div class="hint">${safeCode ? `<strong>오류 코드</strong><div class="code">${safeCode}</div>` : ''}${safeDetail ? `<div class="detail" style="margin-top:8px">${safeDetail}</div>` : ''}</div>
 <p>문제는 계정 비밀번호가 아니라 앱 권한 또는 OAuth 설정에서 발생했을 수 있습니다.</p>
-<div class="actions"><a class="primary" href="/">LANTERN 홈으로</a><a class="secondary" href="/auth/roblox">다시 로그인</a></div><div class="foot">계정 비밀번호나 보안 쿠키를 LANTERN에 입력하지 마세요.</div></main></body></html>`);
+<div class="actions"><a class="primary" href="/">CARARENATO 홈으로</a><a class="secondary" href="/auth/roblox">다시 로그인</a></div><div class="foot">계정 비밀번호나 보안 쿠키를 CARARENATO에 입력하지 마세요.</div></main></body></html>`);
 }
 async function readOAuthProviderResponse(response) {
   const raw = await response.text();
@@ -592,7 +592,7 @@ app.get('/api/creators', async (req, res) => {
 app.get('/api/creators/:id', async (req, res) => {
   if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
   const user = db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.params.id);
-  if (!user) return res.status(404).json({ error: '아직 LANTERN LIVE에 가입하지 않은 크리에이터입니다.' });
+  if (!user) return res.status(404).json({ error: '아직 CARARENATO LIVE에 가입하지 않은 크리에이터입니다.' });
   const videos = db.prepare(`SELECT v.id, v.title, v.description, v.source, v.created_at, v.size_bytes,
       (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes,
       (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments,
@@ -610,7 +610,7 @@ app.get('/api/creators/:id', async (req, res) => {
 app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
   if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
   const creator = db.prepare('SELECT user_id FROM users WHERE user_id=?').get(req.params.id);
-  if (!creator) return res.status(404).json({ error: 'LANTERN 크리에이터를 찾을 수 없습니다.' });
+  if (!creator) return res.status(404).json({ error: 'CARARENATO 크리에이터를 찾을 수 없습니다.' });
   if (String(req.session.userId) === String(req.params.id)) return res.status(400).json({ error: '자기 채널은 팔로우할 수 없습니다.' });
   const existing = db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, req.params.id);
   if (existing) db.prepare('DELETE FROM creator_follows WHERE follower_id=? AND creator_id=?').run(req.session.userId, req.params.id);
@@ -620,7 +620,7 @@ app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
   res.json({ following: !existing, followersCount: count });
 });
 
-// Creator banners are ranked by LANTERN followers, recalculated on every request.
+// Creator banners are ranked by CARARENATO followers, recalculated on every request.
 app.get('/api/banners', (req, res) => {
   const rows = db.prepare(`SELECT u.user_id, u.username, u.display_name, u.avatar_url,
       s.banner_title, s.banner_description, s.updated_at,
@@ -671,7 +671,7 @@ app.post('/api/me/spawn-effects/select', requireAuth, requireCsrf, (req, res) =>
   if (effectId && !SPAWN_EFFECTS_BY_ID.has(effectId)) return res.status(400).json({ error: '올바르지 않은 이펙트입니다.' });
   const state = spawnEffectState(req.session.userId);
   if (effectId && !state.effects.some(effect => effect.id === effectId && effect.unlocked)) {
-    return res.status(403).json({ error: '아직 해금하지 않은 이펙트입니다. LANTERN 팔로워 목표를 달성하세요.' });
+    return res.status(403).json({ error: '아직 해금하지 않은 이펙트입니다. CARARENATO 팔로워 목표를 달성하세요.' });
   }
   db.prepare("INSERT INTO creator_spawn_effect_preferences (user_id, effect_id, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET effect_id=excluded.effect_id, updated_at=datetime('now')").run(req.session.userId, effectId);
   // Apply immediately to an active session as well as future broadcasts.
@@ -1263,7 +1263,7 @@ app.use((err, req, res, _next) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`LANTERN : Roblox Live is running at http://localhost:${PORT}`);
+  console.log(`Cararenato Live is running at http://localhost:${PORT}`);
   if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE) {
     console.warn('WARNING: LANTERN_DATA_DIR is not configured. SQLite data and uploaded Moments are on ephemeral storage and can be lost on Render Free restarts/deploys.');
   }
