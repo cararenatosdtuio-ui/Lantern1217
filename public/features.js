@@ -18,7 +18,7 @@
       const data = await api('/api/banners');
       root.innerHTML = data.items.length ? data.items.map(item => `
         <article class="creator-banner-card">
-          <div class="creator-banner-rank">TOP ${item.rank} · LANTERN CREATOR</div>
+          <div class="creator-banner-rank">TOP ${item.rank} · CARARENATO CREATOR</div>
           <div class="creator-banner-head"><img class="avatar" src="${esc(item.creator.avatarUrl || '')}" alt=""><div><div class="creator-banner-title">${esc(item.title)}</div><div class="creator-handle">@${esc(item.creator.username)}</div></div></div>
           <div class="creator-banner-desc">${esc(item.description || '')}</div>
           <div class="creator-banner-meta"><span>팔로워</span><strong>${Number(item.followersCount).toLocaleString()}</strong></div>
@@ -32,12 +32,12 @@
     if (!root || !backdrop) return;
     root.innerHTML = `
       <div class="eyebrow">CREATOR SETTINGS</div><h2>내 배너 · Robux 후원</h2>
-      <p class="modal-sub">배너는 LANTERN 팔로워 수가 많은 순서로 자동 정렬됩니다. Robux 후원은 본인이 소유한 Roblox 게임 패스 구매 링크로 연결됩니다.</p>
+      <p class="modal-sub">배너는 CARARENATO 팔로워 수가 많은 순서로 자동 정렬됩니다. Robux 후원은 본인이 소유한 Roblox 게임 패스 구매 링크로 연결됩니다.</p>
       <form id="creatorSettingsForm">
         <label class="form-label">배너 제목</label><input class="field" name="bannerTitle" maxlength="60" placeholder="예: 공식 크리에이터 · 매일 영상 업로드">
         <label class="form-label">배너 소개</label><textarea class="field" name="bannerDescription" maxlength="160" rows="3" placeholder="배너에 표시할 짧은 소개"></textarea>
         <label class="form-label">Roblox 게임 패스 ID</label><input class="field" name="robloxGamepassId" inputmode="numeric" pattern="[0-9]*" placeholder="게임 패스 URL의 숫자 ID">
-        <p class="moderation-note">게임 패스 가격은 Roblox에서 직접 설정하세요. 구매는 Roblox에서 처리되며 LANTERN은 구매 완료 여부나 Robux 수령액을 직접 검증하지 않습니다. 게임 패스 소유권과 판매 설정을 먼저 확인하세요.</p>
+        <p class="moderation-note">게임 패스 가격은 Roblox에서 직접 설정하세요. 구매는 Roblox에서 처리되며 CARARENATO은 구매 완료 여부나 Robux 수령액을 직접 검증하지 않습니다. 게임 패스 소유권과 판매 설정을 먼저 확인하세요.</p>
         <div class="modal-actions"><button class="btn btn-primary" type="submit">설정 저장</button><button class="btn btn-outline" type="button" id="closeFeatureModal">닫기</button></div>
       </form>`;
     backdrop.classList.remove('hidden');
@@ -67,5 +67,5 @@
     try { const boot = await api('/api/bootstrap'); csrfToken = boot.csrfToken || ''; } catch {}
     await loadBanners();
   });
-  window.LanternFeatures = {loadBanners, supportCreator};
+  window.CararenatoFeatures = {loadBanners, supportCreator};
 })();
