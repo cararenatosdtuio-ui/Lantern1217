@@ -1,5 +1,5 @@
 {
-  "name": "Cararenato Live",
+  "name": "LANTERN : Roblox Live",
   "short_name": "Cararenato",
   "description": "Roblox 크리에이터를 위한 라이브 방송 및 영상 커뮤니티",
   "start_url": "/",
@@ -9,7 +9,7 @@
   "theme_color": "#080b14",
   "icons": [
     {
-      "src": "/icons/cararenato.svg",
+      "src": "/icons/lantern-192.png",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
