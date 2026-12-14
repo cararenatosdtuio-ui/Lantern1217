@@ -1,8 +1,8 @@
 {
   "name": "cararenato-live",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
-  "description": "Cararenato Live - browser screen-share WebRTC live streaming with self-hosted Coturn TURN relay, live chat and creator rewards",
+  "description": "Cararenato Live - Roblox creator video community and WebRTC live streaming",
   "main": "server.js",
   "scripts": {
     "start": "node --experimental-sqlite server.js",
