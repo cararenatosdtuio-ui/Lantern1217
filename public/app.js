@@ -60,7 +60,7 @@ function closeModal() {
 function showRobloxSetup() {
   const redirectUri = state.robloxRedirectUri || `${location.origin}/auth/roblox/callback`;
   showModal(`<div class="eyebrow">ONE-TIME ROBLOX SETUP</div><h2>Roblox 연결 준비</h2>
-    <p class="modal-sub">이 부분은 LANTERN 코드 오류가 아니에요. Roblox가 앱마다 Client ID를 발급하므로, 앱 소유자가 Creator Hub에서 한 번 등록해야 해요. 제가 사용자 계정에 대신 로그인하거나 ID를 발급받을 수는 없습니다.</p>
+    <p class="modal-sub">이 부분은 CARARENATO 코드 오류가 아니에요. Roblox가 앱마다 Client ID를 발급하므로, 앱 소유자가 Creator Hub에서 한 번 등록해야 해요. 제가 사용자 계정에 대신 로그인하거나 ID를 발급받을 수는 없습니다.</p>
     <ol class="setup-steps"><li>Roblox Creator Hub에서 <strong>OAuth 2.0 Apps</strong>를 열고 <strong>Create App</strong>을 누르세요.</li><li>계정 연결 목적의 앱으로 등록하고 <strong>openid</strong>, <strong>profile</strong> 권한을 선택하세요.</li><li>아래 Redirect URL을 그대로 등록하세요.</li><li>발급된 <strong>Client ID</strong>만 호스팅 환경 변수 <code>ROBLOX_CLIENT_ID</code>에 넣으면 됩니다. 이 앱은 PKCE를 사용하므로 공개 클라이언트에서는 Client Secret이 필수가 아닙니다.</li></ol>
     <div class="setup-redirect"><code id="oauthRedirectValue">${esc(redirectUri)}</code><button class="btn btn-outline" id="copyOauthRedirect">URL 복사</button></div>
     <p class="modal-sub">Client Secret을 발급받았더라도 공개 채팅이나 GitHub에 올리지 마세요. 서버 환경 변수에만 저장하세요.</p>
@@ -73,7 +73,7 @@ function showRobloxSetup() {
 }
 function requireLogin(message = '이 기능을 사용하려면 Roblox 계정으로 로그인하세요.') {
   if (state.user) return true;
-  showModal(`<div class="eyebrow">ROBLOX ACCOUNT</div><h2>Roblox 계정 연결</h2><p class="modal-sub">${esc(message)}</p><p class="modal-sub">로그인은 Roblox OAuth 공식 인증 화면에서 진행되며, 비밀번호나 보안 쿠키를 LANTERN에 입력하지 않습니다.</p><div class="modal-actions"><button class="btn btn-primary" id="modalLogin">Roblox 로그인 ↗</button><button class="btn btn-outline" id="modalCancel">닫기</button></div>`);
+  showModal(`<div class="eyebrow">ROBLOX ACCOUNT</div><h2>Roblox 계정 연결</h2><p class="modal-sub">${esc(message)}</p><p class="modal-sub">로그인은 Roblox OAuth 공식 인증 화면에서 진행되며, 비밀번호나 보안 쿠키를 CARARENATO에 입력하지 않습니다.</p><div class="modal-actions"><button class="btn btn-primary" id="modalLogin">Roblox 로그인 ↗</button><button class="btn btn-outline" id="modalCancel">닫기</button></div>`);
   $('#modalLogin').addEventListener('click', () => { if (!state.robloxConfigured) showRobloxSetup(); else window.location.href = '/auth/roblox'; });
   $('#modalCancel').addEventListener('click', closeModal);
   return false;
@@ -97,7 +97,7 @@ function liveCard(item) {
   const viewerLabel = `${Number(item.viewerCount || 0).toLocaleString()}명 시청 중`;
   return `<article class="video-card live-video-card" data-open-live="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 라이브 시청">
     <div class="video-thumb live-thumb">
-      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">LANTERN LIVE</span><strong>${esc(creatorName)}</strong><small>${esc(modeLabel)}</small>${effectTag}</div></div>
+      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">CARARENATO LIVE</span><strong>${esc(creatorName)}</strong><small>${esc(modeLabel)}</small>${effectTag}</div></div>
       <span class="video-badge live-badge"><i></i> LIVE</span><span class="video-duration">${esc(viewerLabel)}</span>
     </div>
     <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">${esc(modeLabel)} · ${esc(viewerLabel)}</p></div></div>
@@ -105,7 +105,7 @@ function liveCard(item) {
 }
 function momentCard(item) {
   const sourceLabel = item.source === 'roblox_capture' ? 'ROBLOX' : 'VIDEO';
-  const creatorName = item.creator.displayName || item.creator.username || 'LANTERN Creator';
+  const creatorName = item.creator.displayName || item.creator.username || 'CARARENATO Creator';
   const initials = esc((creatorName.trim()[0] || 'L').toUpperCase());
   const media = item.mediaUrl ? `<video class="moment-media" src="${esc(item.mediaUrl)}" muted playsinline preload="metadata"></video>` : '';
   return `<article class="video-card moment-card" data-open-video="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 영상 보기">
@@ -121,7 +121,7 @@ function momentFeedCard(item) {
   return `<article class="moment-feed-slide" data-moment-slide data-moment-id="${esc(item.id)}">
     <video class="moment-feed-video" src="${esc(item.mediaUrl)}" playsinline muted loop preload="metadata" aria-label="${esc(item.title)}"></video>
     <div class="moment-feed-shade"></div>
-    <div class="moment-feed-copy"><span class="moment-feed-tag">LANTERN MOMENTS</span><strong>${esc(item.title)}</strong><p>${esc(description)}</p><button class="moment-feed-creator" data-profile="${esc(item.creator.userId)}">${esc(creatorName)} <span>@${esc(username)}</span></button></div>
+    <div class="moment-feed-copy"><span class="moment-feed-tag">CARARENATO MOMENTS</span><strong>${esc(item.title)}</strong><p>${esc(description)}</p><button class="moment-feed-creator" data-profile="${esc(item.creator.userId)}">${esc(creatorName)} <span>@${esc(username)}</span></button></div>
     <div class="moment-feed-rail">
       <button type="button" class="moment-feed-action ${item.liked ? 'active' : ''}" data-moment-action="like" data-moment-id="${esc(item.id)}" aria-label="좋아요"><span class="moment-action-icon">${item.liked ? '♥' : '♡'}</span><small data-moment-likes="${esc(item.id)}">${Number(item.likes || 0).toLocaleString()}</small></button>
       <button type="button" class="moment-feed-action" data-moment-action="comments" data-moment-id="${esc(item.id)}" aria-label="댓글"><span class="moment-action-icon">▤</span><small data-moment-comments="${esc(item.id)}">${Number(item.comments || 0).toLocaleString()}</small></button>
@@ -227,7 +227,7 @@ async function loadCreators(query = '') {
     state.creators = data.items || [];
     $('#creatorGrid').innerHTML = state.creators.length ? state.creators.map(c => `<article class="creator-card">
       <div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div>
-      <div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong data-lantern-followers>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span></div>
+      <div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong data-lantern-followers>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> CARARENATO followers</span></div>
       <button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>
       ${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}" data-following="${c.isFollowing ? '1' : '0'}">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}
       <a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>
@@ -253,7 +253,7 @@ async function loadSpawnEffects() {
     const progress = next ? Math.min(100, Math.max(0, count / next.threshold * 100)) : 100;
     target.innerHTML = `
       <div class="reward-overview">
-        <div class="reward-overview-main"><span class="eyebrow">CREATOR MILESTONES</span><strong>${count.toLocaleString()} <small>LANTERN 팔로워</small></strong><p>${Number(data.unlockedCount || 0)} / 15개 무료 이펙트 해금</p>
+        <div class="reward-overview-main"><span class="eyebrow">CREATOR MILESTONES</span><strong>${count.toLocaleString()} <small>CARARENATO 팔로워</small></strong><p>${Number(data.unlockedCount || 0)} / 15개 무료 이펙트 해금</p>
           ${next ? `<div class="reward-progress"><span style="width:${progress}%"></span></div><small>다음 보상 <b>${esc(next.name)}</b> · ${Number(next.threshold).toLocaleString()}명까지 ${(Math.max(0,next.threshold-count)).toLocaleString()}명</small>` : '<small class="reward-all-unlocked">15개 전체 해금 완료! 이후 팔로워 수에도 제한이 없습니다.</small>'}
         </div>
         <div class="reward-current">${data.selectedEffect ? rewardArt(data.selectedEffect, 'reward-art-current') : '<div class="reward-current-empty">✧</div>'}<span>LIVE 적용 중</span><strong>${esc(data.selectedEffect?.name || '선택 없음')}</strong><button class="btn btn-outline" type="button" data-select-effect="none">효과 끄기</button></div>
@@ -278,7 +278,7 @@ async function loadSpawnEffects() {
     $$('[data-preview-effect]', target).forEach(button => button.addEventListener('click', () => {
       const effect = data.effects.find(item => item.id === button.dataset.previewEffect);
       if (!effect) return;
-      showModal(`<div class="eyebrow">SPAWN EFFECT PREVIEW · FREE</div><h2>${esc(effect.name)}</h2><div class="reward-preview-stage">${rewardArt(effect, 'reward-art-preview')}<strong>${esc(effect.name)}</strong><span>${esc(effect.description)}</span></div><p class="moderation-note">팔로워 ${Number(effect.threshold).toLocaleString()}명 달성 보상 · ${effect.unlocked ? '해금 완료' : '아직 잠겨 있어요'} · LANTERN LIVE 화면용 효과 미리보기</p><div class="modal-actions"><button class="btn btn-outline" id="closeRewardPreview">닫기</button>${effect.unlocked ? `<button class="btn btn-primary" id="applyRewardPreview" data-effect-id="${esc(effect.id)}">LIVE 적용</button>` : ''}</div>`);
+      showModal(`<div class="eyebrow">SPAWN EFFECT PREVIEW · FREE</div><h2>${esc(effect.name)}</h2><div class="reward-preview-stage">${rewardArt(effect, 'reward-art-preview')}<strong>${esc(effect.name)}</strong><span>${esc(effect.description)}</span></div><p class="moderation-note">팔로워 ${Number(effect.threshold).toLocaleString()}명 달성 보상 · ${effect.unlocked ? '해금 완료' : '아직 잠겨 있어요'} · CARARENATO LIVE 화면용 효과 미리보기</p><div class="modal-actions"><button class="btn btn-outline" id="closeRewardPreview">닫기</button>${effect.unlocked ? `<button class="btn btn-primary" id="applyRewardPreview" data-effect-id="${esc(effect.id)}">LIVE 적용</button>` : ''}</div>`);
       $('#closeRewardPreview')?.addEventListener('click', closeModal);
       $('#applyRewardPreview')?.addEventListener('click', async event => {
         const id = event.currentTarget.dataset.effectId;
@@ -301,13 +301,13 @@ async function openProfile(id) {
     $('#profileContent').innerHTML = `<div class="profile-cover"></div>
       <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
         <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${state.placeId ? `<a class="btn btn-outline" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
-      <div class="profile-stats"><span><strong>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
-      ${data.spawnEffects?.selectedEffect ? `<section class="profile-spawn-reward"><div class="section-heading"><div><div class="eyebrow">CREATOR REWARD</div><h2>대표 스폰 이펙트</h2></div><span class="reward-developer">Cararenato_Studio10 · FREE</span></div><div class="profile-spawn-reward-card">${rewardArt(data.spawnEffects.selectedEffect)}<div><strong>${esc(data.spawnEffects.selectedEffect.name)}</strong><p>LANTERN 팔로워 달성 보상 · ${Number(data.spawnEffects.unlockedCount || 0)}개 해금</p><small>LANTERN LIVE 영상 화면에서 표시되는 효과</small></div></div></section>` : ''}
+      <div class="profile-stats"><span><strong>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> CARARENATO followers</span><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
+      ${data.spawnEffects?.selectedEffect ? `<section class="profile-spawn-reward"><div class="section-heading"><div><div class="eyebrow">CREATOR REWARD</div><h2>대표 스폰 이펙트</h2></div><span class="reward-developer">Cararenato_Studio10 · FREE</span></div><div class="profile-spawn-reward-card">${rewardArt(data.spawnEffects.selectedEffect)}<div><strong>${esc(data.spawnEffects.selectedEffect.name)}</strong><p>CARARENATO 팔로워 달성 보상 · ${Number(data.spawnEffects.unlockedCount || 0)}개 해금</p><small>CARARENATO LIVE 영상 화면에서 표시되는 효과</small></div></div></section>` : ''}
       <section class="channel-announcements"><div class="section-heading"><div><div class="eyebrow">CREATOR UPDATES</div><h2>채널 공지</h2></div>${isOwnChannel ? '<button class="btn btn-outline" id="writeChannelAnnouncement">＋ 공지 작성</button>' : ''}</div>
         <div class="channel-announcement-list">${announcements.length ? announcements.map(a => `<article class="channel-announcement-card"><div class="channel-announcement-head"><h3>${esc(a.title)}</h3><time class="channel-announcement-meta">${esc(a.created_at)}</time></div><p class="channel-announcement-body">${esc(a.body)}</p>${isOwnChannel ? `<div class="channel-announcement-actions"><button type="button" data-delete-announcement="${esc(a.id)}">공지 삭제</button></div>` : ''}</article>`).join('') : '<div class="empty-state">아직 등록된 채널 공지가 없습니다.</div>'}</div></section>
       <div class="section-heading"><div><div class="eyebrow">CHANNEL CONTENT</div><h2>Moments</h2></div></div>
       <div class="moment-grid">${data.videos.length ? data.videos.map(v => momentCard({ ...v, mediaUrl: `/media/${encodeURIComponent(v.id)}`, creator: c, likes: Number(v.likes || 0), liked: Boolean(v.viewer_liked), isFollowingCreator: Boolean(c.isFollowing) })).join('') : '<div class="empty-state">아직 공개된 영상이 없습니다.</div>'}</div>
-      <p class="moderation-note">LANTERN 팔로우는 이 사이트 안에서 적용됩니다. Roblox 팔로우는 Roblox 프로필에서 별도로 진행할 수 있어요.</p>`;
+      <p class="moderation-note">CARARENATO 팔로우는 이 사이트 안에서 적용됩니다. Roblox 팔로우는 Roblox 프로필에서 별도로 진행할 수 있어요.</p>`;
     $('#followProfileCreator')?.addEventListener('click', async event => {
       const button = event.currentTarget; button.disabled = true;
       try { await toggleCreatorFollow(c.userId); await openProfile(c.userId); }
@@ -323,7 +323,7 @@ async function openProfile(id) {
 }
 
 function showCreateMenu() {
-  showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>무엇을 만들까요?</h2><p class="modal-sub">게시할 콘텐츠나 방송 작업을 선택하세요.</p>
+  showModal(`<div class="eyebrow">CARARENATO CREATOR STUDIO</div><h2>무엇을 만들까요?</h2><p class="modal-sub">게시할 콘텐츠나 방송 작업을 선택하세요.</p>
     <div class="create-menu-options">
       <button type="button" class="create-menu-option" id="chooseCreateUpload"><span class="create-menu-icon">⇧</span><span class="create-menu-copy"><strong>영상 업로드</strong><small>기기에 저장된 MP4 · M4V · WebM · MOV 영상을 선택해 게시</small></span><span class="create-menu-arrow">›</span></button>
       <button type="button" class="create-menu-option" id="chooseCreateAnnouncement"><span class="create-menu-icon">▤</span><span class="create-menu-copy"><strong>채널 공지</strong><small>내 채널에 새 소식과 안내 글 게시</small></span><span class="create-menu-arrow">›</span></button>
@@ -359,12 +359,12 @@ function openLive(item) {
   if (!state.user) return requireLogin('사이트에서 진행하는 라이브를 시청하려면 Roblox 로그인하세요.');
   if (String(item.creator.userId) === String(state.user.userId)) return showStudio();
 
-  showModal(`<div class="eyebrow">LANTERN LIVE · SCREEN SHARE</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
+  showModal(`<div class="eyebrow">CARARENATO LIVE · SCREEN SHARE</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
     <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div>${item.spawnEffect ? `<div class="live-spawn-effect-overlay">${rewardArt(item.spawnEffect, 'live-reward-art')}<strong>${esc(item.spawnEffect.name)}</strong><small>CREATOR MILESTONE REWARD</small></div>` : ''}</div>
     <div id="siteViewerStatus" class="live-status">방송자와 WebRTC로 직접 연결하는 중...</div>
     <div class="modal-actions">${String(item.creator.userId) !== String(state.user.userId) ? `<button class="btn btn-primary" id="followLiveCreator">${item.creator.isFollowing ? '팔로잉' : '채널 팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
     <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
-    <p class="moderation-note">방송자는 LANTERN 사이트에서 Roblox 게임 창을 직접 공유합니다. OBS, RTMP 서버, 스트림 키는 필요하지 않습니다. 영상은 방송자 PC에서 각 시청자에게 WebRTC로 전송됩니다.${item.spawnEffect ? ` 선택된 ${esc(item.spawnEffect.name)} 보상 효과도 LANTERN 시청 화면에 표시됩니다.` : ''}</p>`);
+    <p class="moderation-note">방송자는 CARARENATO 사이트에서 Roblox 게임 창을 직접 공유합니다. OBS, RTMP 서버, 스트림 키는 필요하지 않습니다. 영상은 방송자 PC에서 각 시청자에게 WebRTC로 전송됩니다.${item.spawnEffect ? ` 선택된 ${esc(item.spawnEffect.name)} 보상 효과도 CARARENATO 시청 화면에 표시됩니다.` : ''}</p>`);
 
   openSiteLiveViewer(item).catch(err => {
     const status = $('#siteViewerStatus');
@@ -495,14 +495,14 @@ async function openSiteLiveViewer(item) {
 }
 
 function openSiteBroadcastStudio(live) {
-  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>사이트에서 바로 방송</h2>
+  showModal(`<div class="eyebrow">CARARENATO BROWSER LIVE</div><h2>사이트에서 바로 방송</h2>
     <p class="modal-sub">Roblox 게임 창을 선택하면 이 사이트가 화면을 직접 방송합니다. 외부 방송 프로그램이나 스트림 키는 필요하지 않습니다.</p>
     <div class="live-video-stage"><video id="siteHostPreview" class="video-player" autoplay muted playsinline></video><div id="siteHostChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div></div>
     <div id="siteHostStatus" class="live-status">방송 방이 만들어졌어요. 아래 버튼을 눌러 Roblox 게임 창을 선택하세요.</div>
     <div class="stream-details"><strong>방송 정보</strong><p class="moderation-note">${esc(live.title)} · 최대 동시 시청 ${Number(live.maxViewers || state.maxLiveViewers)}명</p><p class="moderation-note">시청자 채팅은 방송 영상 위에 실시간 말풍선으로 표시됩니다.</p><p class="moderation-note">화면 선택 창에서 <strong>Roblox 게임 창</strong>을 고르세요. 게임 소리 공유 옵션이 보이면 함께 켜 주세요. 마이크 권한을 허용하지 않아도 화면 방송은 시작할 수 있습니다.</p></div>
     <div class="site-live-controls"><button class="btn btn-primary" id="startScreenLive">Roblox 게임 화면 공유로 방송 시작</button></div>
     <div class="modal-actions"><button class="btn btn-outline" id="endSiteLive">방송 종료</button></div>
-    <p class="moderation-note">Roblox 게임 창을 선택해 주세요. 채팅 오버레이는 LANTERN 시청 화면의 게임 영상 위에 표시됩니다. Roblox 게임 클라이언트 자체 화면에 직접 삽입되는 것은 아닙니다. HTTPS 환경이 필요하고, 브라우저 탭을 닫거나 화면 공유를 중지하면 방송이 종료됩니다.</p>`);
+    <p class="moderation-note">Roblox 게임 창을 선택해 주세요. 채팅 오버레이는 CARARENATO 시청 화면의 게임 영상 위에 표시됩니다. Roblox 게임 클라이언트 자체 화면에 직접 삽입되는 것은 아닙니다. HTTPS 환경이 필요하고, 브라우저 탭을 닫거나 화면 공유를 중지하면 방송이 종료됩니다.</p>`);
 
   const peers = new Map();
   const pendingRemoteByViewer = new Map();
@@ -646,7 +646,7 @@ function openSiteBroadcastStudio(live) {
         ? '사이트 방송 송출 중 · 안정적인 중계 연결 준비 완료 · 시청자 대기 중'
         : '화면 공유 중 · 직접 WebRTC 연결 대기 중 (네트워크에 따라 TURN 중계가 필요할 수 있어요)');
       await pollSignals();
-      toast('LANTERN LIVE에서 방송을 시작했어요.');
+      toast('CARARENATO LIVE에서 방송을 시작했어요.');
       await loadLives();
     } catch (err) {
       stopMedia();
@@ -825,7 +825,7 @@ async function handleMomentAction(button) {
   } else if (action === 'share') {
     const shareUrl = `${location.origin}/#moments-${encodeURIComponent(item.id)}`;
     try {
-      if (navigator.share) await navigator.share({ title: item.title, text: `${item.creator.displayName || item.creator.username}의 LANTERN Moments`, url: shareUrl });
+      if (navigator.share) await navigator.share({ title: item.title, text: `${item.creator.displayName || item.creator.username}의 CARARENATO Moments`, url: shareUrl });
       else { await navigator.clipboard.writeText(shareUrl); toast('영상 링크를 복사했습니다.'); }
     } catch (err) { if (err.name !== 'AbortError') toast('공유 링크를 복사하지 못했습니다.', 'error'); }
   } else if (action === 'volume') {
@@ -879,17 +879,17 @@ async function showStudio() {
     const current = Number(eligibility.followersCount || 0);
     const required = Number(eligibility.requiredFollowers || state.minLiveFollowers);
     const needed = Math.max(0, required - current);
-    showModal(`<div class="eyebrow">LIVE ELIGIBILITY</div><h2>아직 방송을 시작할 수 없어요</h2><p class="modal-sub">LANTERN 라이브는 Roblox 팔로워 ${required.toLocaleString()}명 이상인 크리에이터만 이용할 수 있습니다.</p><div class="stream-details"><div class="eyebrow">CURRENT ROBLOX FOLLOWERS</div><h2>${current.toLocaleString()} / ${required.toLocaleString()}</h2><p class="moderation-note">방송 자격까지 ${needed.toLocaleString()}명이 더 필요합니다.</p></div><div class="modal-actions"><a class="btn btn-primary" href="${profileLink(state.user.userId)}" target="_blank" rel="noreferrer">내 Roblox 프로필</a><button class="btn btn-outline" id="closeEligibility">닫기</button></div>`);
+    showModal(`<div class="eyebrow">LIVE ELIGIBILITY</div><h2>아직 방송을 시작할 수 없어요</h2><p class="modal-sub">CARARENATO 라이브는 Roblox 팔로워 ${required.toLocaleString()}명 이상인 크리에이터만 이용할 수 있습니다.</p><div class="stream-details"><div class="eyebrow">CURRENT ROBLOX FOLLOWERS</div><h2>${current.toLocaleString()} / ${required.toLocaleString()}</h2><p class="moderation-note">방송 자격까지 ${needed.toLocaleString()}명이 더 필요합니다.</p></div><div class="modal-actions"><a class="btn btn-primary" href="${profileLink(state.user.userId)}" target="_blank" rel="noreferrer">내 Roblox 프로필</a><button class="btn btn-outline" id="closeEligibility">닫기</button></div>`);
     $('#closeEligibility').addEventListener('click', closeModal);
     return;
   }
 
-  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>화면 공유로 라이브 시작</h2>
+  showModal(`<div class="eyebrow">CARARENATO BROWSER LIVE</div><h2>화면 공유로 라이브 시작</h2>
     <p class="modal-sub">별도 방송 프로그램이나 스트림 키 없이 이 사이트에서 Roblox 게임 창을 직접 공유합니다.</p>
     <div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label" for="liveTitle">방송 제목</label><input class="field" id="liveTitle" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label" for="liveDescription">방송 소개 (선택)</label><textarea class="field" id="liveDescription" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <div class="stream-details"><strong>송출 방식: LANTERN 웹사이트 화면 공유</strong><p class="moderation-note">화면 선택 창에서 Roblox 게임 창을 선택하세요. Windows 화면 공유 창에 오디오 공유 옵션이 나오면 켜야 게임 소리도 전달됩니다. 마이크는 자동으로 요청하지 않습니다.</p><p class="moderation-note">기본 동시 시청 한도는 ${Number(state.maxLiveViewers || 3)}명입니다. 영상은 방송자 PC에서 WebRTC로 각 시청자에게 직접 전송됩니다.</p></div>
+    <div class="stream-details"><strong>송출 방식: CARARENATO 웹사이트 화면 공유</strong><p class="moderation-note">화면 선택 창에서 Roblox 게임 창을 선택하세요. Windows 화면 공유 창에 오디오 공유 옵션이 나오면 켜야 게임 소리도 전달됩니다. 마이크는 자동으로 요청하지 않습니다.</p><p class="moderation-note">기본 동시 시청 한도는 ${Number(state.maxLiveViewers || 3)}명입니다. 영상은 방송자 PC에서 WebRTC로 각 시청자에게 직접 전송됩니다.</p></div>
     <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
   $('#liveForm').addEventListener('submit', async event => {
@@ -912,7 +912,7 @@ async function showStudio() {
 function showUpload() {
   if (!requireLogin('영상을 업로드하려면 Roblox 로그인하세요.')) return;
   const maxMb = Math.round(state.maxUploadBytes / 1024 / 1024);
-  showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>영상 업로드 & 편집</h2>
+  showModal(`<div class="eyebrow">CARARENATO CREATOR STUDIO</div><h2>영상 업로드 & 편집</h2>
     <p class="modal-sub">Roblox 촬영본이나 PC에 저장된 영상 파일을 올릴 수 있어요. 업로드 전 브라우저에서 자르기와 화면 비율, 속도, 음소거, 텍스트를 편집할 수 있습니다.</p>
     <form id="uploadForm" class="upload-editor-form">
       <label class="form-label">영상 제목</label><input class="field" name="title" maxlength="100" required placeholder="영상 제목을 입력하세요.">
@@ -939,7 +939,7 @@ function showUpload() {
           <label>재생 속도<select class="field" id="editorSpeed"><option value="0.5">0.5배</option><option value="0.75">0.75배</option><option value="1" selected>1배</option><option value="1.25">1.25배</option><option value="1.5">1.5배</option><option value="2">2배</option></select></label>
         </div>
         <label class="editor-check"><input type="checkbox" id="editorMute"> 원본 오디오 음소거</label>
-        <label class="form-label" for="editorOverlay">영상에 넣을 텍스트 (선택)</label><input class="field" id="editorOverlay" maxlength="64" placeholder="예: LANTERN 최고의 순간!">
+        <label class="form-label" for="editorOverlay">영상에 넣을 텍스트 (선택)</label><input class="field" id="editorOverlay" maxlength="64" placeholder="예: CARARENATO 최고의 순간!">
         <div class="editor-export-row"><button type="button" class="btn btn-outline" id="previewTrim">구간 미리보기</button><button type="button" class="btn btn-primary" id="exportEdited">편집본 만들기</button></div>
         <div id="editorProgressWrap" class="editor-progress-wrap hidden"><div class="editor-progress-track"><span id="editorProgressBar"></span></div><span id="editorProgressText">편집 준비 중...</span></div>
         <div id="editorResult" class="editor-result hidden"><strong>편집본이 준비됐어요.</strong><video id="editorOutputPreview" controls playsinline></video><a id="editorDownload" class="text-link" download="lantern-edited.webm">편집본 다운로드</a><button type="button" class="text-btn" id="discardEdit">편집본 삭제하고 다시 편집</button></div>
@@ -1264,7 +1264,7 @@ async function showFollowingInfo() {
   if (!requireLogin('팔로잉 목록을 보려면 Roblox 로그인하세요.')) return;
   try {
     const data = await api('/api/me/following');
-    showModal(`<div class="eyebrow">LANTERN FOLLOWING</div><h2>내가 팔로우한 크리에이터</h2><p class="modal-sub">여기서 팔로우한 크리에이터의 Moments와 라이브를 찾아볼 수 있어요. Roblox 공식 팔로우와는 별도로 관리됩니다.</p><div class="following-list">${data.items.length ? data.items.map(c => `<article class="following-item">${avatar(c.avatarUrl)}<div><strong>${esc(c.displayName)}</strong><small>@${esc(c.username)}</small></div><button class="btn btn-outline" data-unfollow="${esc(c.userId)}">팔로우 취소</button></article>`).join('') : '<p class="moderation-note">아직 팔로우한 크리에이터가 없습니다.</p>'}</div><div class="modal-actions"><button class="btn btn-primary" id="goCreators">크리에이터 찾기</button><button class="btn btn-outline" id="closeFollowing">닫기</button></div>`);
+    showModal(`<div class="eyebrow">CARARENATO FOLLOWING</div><h2>내가 팔로우한 크리에이터</h2><p class="modal-sub">여기서 팔로우한 크리에이터의 Moments와 라이브를 찾아볼 수 있어요. Roblox 공식 팔로우와는 별도로 관리됩니다.</p><div class="following-list">${data.items.length ? data.items.map(c => `<article class="following-item">${avatar(c.avatarUrl)}<div><strong>${esc(c.displayName)}</strong><small>@${esc(c.username)}</small></div><button class="btn btn-outline" data-unfollow="${esc(c.userId)}">팔로우 취소</button></article>`).join('') : '<p class="moderation-note">아직 팔로우한 크리에이터가 없습니다.</p>'}</div><div class="modal-actions"><button class="btn btn-primary" id="goCreators">크리에이터 찾기</button><button class="btn btn-outline" id="closeFollowing">닫기</button></div>`);
     $$('[data-unfollow]').forEach(button => button.addEventListener('click', async () => {
       button.disabled = true;
       try { await api(`/api/creators/${encodeURIComponent(button.dataset.unfollow)}/follow`, { method: 'POST', body: '{}' }); await showFollowingInfo(); }
@@ -1290,7 +1290,7 @@ async function doSearch() {
   try {
     const data = await api(`/api/creators?q=${encodeURIComponent(q)}`);
     const creators = data.items || [];
-    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong data-lantern-followers>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
+    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong data-lantern-followers>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> CARARENATO followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
     bindCreatorFollowButtons($('#searchCreatorGrid'));
   } catch (err) { $('#searchCreatorGrid').innerHTML = `<div class="empty-state">크리에이터 검색에 실패했어요: ${esc(err.message)}</div>`; }
 }
