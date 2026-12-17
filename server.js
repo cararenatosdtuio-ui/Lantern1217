@@ -17,7 +17,8 @@ const { rateLimit } = require('express-rate-limit');
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const maxUploadBytes = Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024);
-const maxVideoDurationSeconds = null; // No application-level runtime limit; storage/transport limits still apply.
+const maxVideoDurationSeconds = 1800;
+const VIDEO_LIMITS = Object.freeze({normal:1800,short:300,music:43200});
 const MIN_LIVE_FOLLOWERS = 100;
 const ffprobeBinary = process.env.FFPROBE_PATH || ffprobeStatic?.path || 'ffprobe';
 const ROOT = __dirname;
@@ -278,8 +279,11 @@ function publicSpawnEffect(effectId) {
   return effect ? { id: effect.id, name: effect.name, symbol: effect.symbol, art: effect.art, threshold: effect.threshold } : null;
 }
 
+db.exec("CREATE TABLE IF NOT EXISTS lantern_plus (user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE)");
 const videoColumns = new Set(db.prepare('PRAGMA table_info(videos)').all().map(column => column.name));
 if (!videoColumns.has('source')) db.exec("ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'other'");
+if (!videoColumns.has('video_kind')) db.exec("ALTER TABLE videos ADD COLUMN video_kind TEXT NOT NULL DEFAULT 'normal' CHECK(video_kind IN ('normal','short','music'))");
+if (!videoColumns.has('duration_seconds')) db.exec("ALTER TABLE videos ADD COLUMN duration_seconds REAL");
 if (!videoColumns.has('age_restriction')) db.exec("ALTER TABLE videos ADD COLUMN age_restriction INTEGER NOT NULL DEFAULT 0 CHECK (age_restriction IN (0,19))");
 if (!videoColumns.has('original_name')) db.exec("ALTER TABLE videos ADD COLUMN original_name TEXT NOT NULL DEFAULT ''");
 
@@ -366,13 +370,18 @@ function broadcastLiveChat(liveId, message) {
 }
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function cleanText(value, max) { return String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max); }
+function hasPlus(id) {
+  if (!id) return false;
+  return Boolean(db.prepare('SELECT 1 FROM lantern_plus WHERE user_id=?').get(String(id)));
+}
 function safeUser(row) {
   return row ? {
     userId: row.user_id,
     username: row.username,
     displayName: row.display_name,
     profileUrl: row.profile_url,
-    avatarUrl: row.avatar_url || null
+    avatarUrl: row.avatar_url || null,
+    isPlus: hasPlus(row.user_id)
   } : null;
 }
 function isConfigured() { return Boolean(String(process.env.ROBLOX_CLIENT_ID || '').trim()); }
@@ -421,7 +430,8 @@ app.get('/api/bootstrap', (req, res) => {
     minLiveFollowers: MIN_LIVE_FOLLOWERS,
     maxLiveViewers: Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3)),
     maxUploadBytes: maxUploadBytes,
-    maxVideoDurationSeconds: maxVideoDurationSeconds
+    maxVideoDurationSeconds: maxVideoDurationSeconds,
+    videoLimits: VIDEO_LIMITS
   });
 });
 
@@ -594,7 +604,7 @@ app.get('/api/creators/:id', async (req, res) => {
   if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
   const user = db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ error: '아직 LANTERN LIVE에 가입하지 않은 크리에이터입니다.' });
-  const videos = db.prepare(`SELECT v.id, v.title, v.description, v.source, v.created_at, v.size_bytes,
+  const videos = db.prepare(`SELECT v.id, v.title, v.description, v.source, v.created_at, v.size_bytes, v.video_kind AS videoKind, v.duration_seconds AS durationSeconds,
       (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes,
       (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments,
       (SELECT 1 FROM likes l WHERE l.video_id=v.id AND l.user_id=?) AS viewer_liked
@@ -701,7 +711,7 @@ app.get('/api/videos', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 24));
   const viewerId = req.session.userId || '';
-  const rows = db.prepare(`SELECT v.id, v.creator_id, v.title, v.description, v.mime_type, v.source, v.created_at,
+  const rows = db.prepare(`SELECT v.id, v.creator_id, v.title, v.description, v.mime_type, v.source, v.created_at, v.video_kind, v.duration_seconds,
       u.username, u.display_name, u.avatar_url,
       (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes_count,
       (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments_count,
@@ -710,7 +720,7 @@ app.get('/api/videos', (req, res) => {
     FROM videos v JOIN users u ON u.user_id=v.creator_id
     WHERE v.status='approved' AND v.age_restriction=0 ORDER BY v.created_at DESC LIMIT ?`).all(viewerId, viewerId, limit);
   res.json({ items: rows.map(v => ({
-    id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source,
+    id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source, videoKind:v.video_kind, durationSeconds:v.duration_seconds,
     createdAt: v.created_at, mediaUrl: `/media/${encodeURIComponent(v.id)}`,
     likes: v.likes_count, comments: v.comments_count, liked: Boolean(v.viewer_liked), isFollowingCreator: Boolean(v.creator_followed),
     creator: { userId: v.creator_id, username: v.username, displayName: v.display_name, avatarUrl: v.avatar_url }
@@ -789,7 +799,8 @@ function probeVideoDuration(inputPath) {
           ? formatDuration
           : Math.max(0, ...streamDurations);
         if (!Number.isFinite(duration) || duration <= 0) return reject(new Error('동영상 길이 정보를 읽을 수 없습니다. 파일이 손상되지 않았는지 확인해 주세요.'));
-        resolve(duration);
+        if (!(metadata.streams || []).some(stream => stream.codec_type === 'video')) return reject(new Error('동영상 스트림이 없습니다.'));
+        resolve({duration,hasAudio:(metadata.streams || []).some(stream=>stream.codec_type==='audio')});
       } catch (error) {
         reject(error instanceof SyntaxError ? new Error('동영상 정보를 읽을 수 없습니다. 파일을 확인해 주세요.') : error);
       }
@@ -834,9 +845,18 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     return res.status(400).json({ error: '영상 제목을 입력하세요.' });
   }
 
-  let durationSeconds;
+  const videoKind = String(req.body.video_kind || 'normal');
+  if (!Object.hasOwn(VIDEO_LIMITS,videoKind)) {
+    fs.unlink(req.file.path,()=>{});
+    return res.status(400).json({error:'올바른 영상 유형을 선택하세요.'});
+  }
+  if (videoKind==='music' && req.body.music_only!=='yes') {
+    fs.unlink(req.file.path,()=>{});
+    return res.status(400).json({error:'음악 전용 롱폼은 음악 영상임을 확인해야 합니다.'});
+  }
+  let durationSeconds, hasAudio;
   try {
-    durationSeconds = await probeVideoDuration(req.file.path);
+    ({duration:durationSeconds,hasAudio} = await probeVideoDuration(req.file.path));
   } catch (error) {
     fs.unlink(req.file.path, () => {});
     if (error.code === 'ENOENT') {
@@ -844,7 +864,10 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     }
     return res.status(415).json({ error: error.code === 'FFPROBE_TIMEOUT' ? error.message : '동영상 파일을 읽을 수 없습니다. 정상적인 MP4, M4V, WebM 또는 MOV 파일인지 확인해 주세요.' });
   }
-  // Duration is probed for media validation, not used as an upload limit.
+  if (durationSeconds > VIDEO_LIMITS[videoKind] || (videoKind==='music' && !hasAudio)) {
+    fs.unlink(req.file.path,()=>{});
+    return res.status(400).json({error:videoKind==='music' && !hasAudio ? '음악 롱폼에는 오디오가 필요합니다.' : '영상 길이 제한: 일반 30분 / 숏폼 5분 / 음악 롱폼 12시간'});
+  }
 
   let finalFile = req.file;
   const extension = path.extname(req.file.originalname || '').toLowerCase();
@@ -875,9 +898,9 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     const stored = fs.statSync(storedPath);
     if (!stored.isFile() || stored.size !== finalFile.size || stored.size <= 0) throw new Error('Stored video size mismatch');
-    db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-      .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', stored.size, source, originalName, ageRestriction);
+    db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction, video_kind, duration_seconds)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
+      .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', stored.size, source, originalName, ageRestriction, videoKind, durationSeconds);
   } catch (error) {
     fs.unlink(storedPath, () => {});
     console.error('Video storage commit failed:', error.code || error.message);
@@ -1259,9 +1282,18 @@ app.post('/api/admin/support-requests/:id/close', requireAuth, requireCsrf, (req
   res.json({ ok: true });
 });
 
+app.post('/api/admin/plus', requireAuth, requireCsrf, (req,res)=>{
+  if (!isAdmin(req.session.userId)) return res.sendStatus(403);
+  const id=String(req.body.userId || '');
+  if (!/^\d{1,20}$/.test(id) || typeof req.body.enabled !== 'boolean') return res.status(400).json({error:'유저 ID와 플러스 상태를 확인하세요.'});
+  if (!db.prepare('SELECT 1 FROM users WHERE user_id=?').get(id)) return res.status(404).json({error:'가입한 사용자를 찾을 수 없습니다.'});
+  if (req.body.enabled) db.prepare('INSERT OR IGNORE INTO lantern_plus(user_id) VALUES (?)').run(id);
+  else db.prepare('DELETE FROM lantern_plus WHERE user_id=?').run(id);
+  res.json({ok:true,isPlus:hasPlus(id)});
+});
 app.get('/api/admin/pending', requireAuth, (req, res) => {
   if (!isAdmin(req.session.userId)) return res.sendStatus(403);
-  const items = db.prepare(`SELECT v.id, v.title, v.description, v.created_at, v.size_bytes, v.source, v.original_name, v.age_restriction, u.user_id, u.username
+  const items = db.prepare(`SELECT v.id, v.title, v.description, v.created_at, v.size_bytes, v.source, v.original_name, v.age_restriction, v.video_kind, v.duration_seconds, u.user_id, u.username
     FROM videos v JOIN users u ON u.user_id=v.creator_id WHERE v.status='pending' ORDER BY v.created_at ASC`).all();
   res.json({ items });
 });

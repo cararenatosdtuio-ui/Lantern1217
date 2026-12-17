@@ -80,6 +80,14 @@ function requireLogin(message = '이 기능을 사용하려면 Roblox 계정으�
   return false;
 }
 function updateHeader() {
+  const theme = $('#avatarTheme');
+  const plus = Boolean(state.user?.isPlus);
+  document.body.classList.toggle('lantern-plus-theme',plus);
+  if(theme){
+    theme.classList.toggle('hidden', !plus || !state.user?.avatarUrl);
+    if(plus && state.user?.avatarUrl) theme.src=state.user.avatarUrl;
+    else theme.removeAttribute('src');
+  }
   $('#loginBtn').classList.toggle('hidden', Boolean(state.user));
   $('#userMenu').classList.toggle('hidden', !state.user);
   $('#adminLink').classList.toggle('hidden', !state.isAdmin);
@@ -105,12 +113,12 @@ function liveCard(item) {
   </article>`;
 }
 function momentCard(item) {
-  const sourceLabel = item.source === 'roblox_capture' ? 'ROBLOX' : 'VIDEO';
+  const sourceLabel = item.videoKind==='music' ? 'MUSIC' : item.videoKind==='short' ? 'SHORT' : 'VIDEO';
   const creatorName = item.creator.displayName || item.creator.username || 'LANTERN Creator';
   const initials = esc((creatorName.trim()[0] || 'L').toUpperCase());
   const media = item.mediaUrl ? `<video class="moment-media" src="${esc(item.mediaUrl)}" muted playsinline preload="metadata"></video>` : '';
   return `<article class="video-card moment-card" data-open-video="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 영상 보기">
-    <div class="video-thumb moment-thumb">${media}<div class="thumb-fallback"><span class="thumb-fallback-mark">▶</span><span>${esc(sourceLabel)}</span></div><span class="video-duration">MOMENTS</span><span class="play-hover">▶</span><span class="moment-source">${sourceLabel}</span></div>
+    <div class="video-thumb moment-thumb">${media}<div class="thumb-fallback"><span class="thumb-fallback-mark">▶</span><span>${esc(sourceLabel)}</span></div><span class="video-duration">${item.durationSeconds ? esc(new Date(Math.floor(item.durationSeconds)*1000).toISOString().slice(11,19).replace(/^00:/,'')) : esc(sourceLabel)}</span><span class="play-hover">▶</span><span class="moment-source">${sourceLabel}</span></div>
     <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">좋아요 ${Number(item.likes || 0).toLocaleString()}개</p></div></div>
   </article>`;
 }
@@ -179,7 +187,8 @@ async function loadVideos(target = 'homeMomentGrid') {
   try {
     const data = await api('/api/videos', { cache: 'no-store' }); state.videos = data.items || [];
     const html = state.videos.length ? state.videos.map(momentCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
-    const feedHtml = state.videos.length ? state.videos.map(momentFeedCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
+    const shortVideos = state.videos.filter(v=>v.videoKind==='short');
+    const feedHtml = shortVideos.length ? shortVideos.map(momentFeedCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
     $('#homeMomentGrid').innerHTML = html;
     if ($('#momentGrid')) {
       $('#momentGrid').innerHTML = feedHtml;
@@ -299,7 +308,7 @@ async function openProfile(id) {
     const announcements = Array.isArray(data.announcements) ? data.announcements : [];
     const isOwnChannel = Boolean(state.user && String(state.user.userId) === String(c.userId));
     setPage('profile');
-    $('#profileContent').innerHTML = `<div class="profile-cover"></div>
+    $('#profileContent').innerHTML = `<div class="profile-cover ${c.isPlus ? 'plus-cover' : 'basic-cover'}">${c.isPlus && c.avatarUrl ? `<img class="profile-theme-avatar" src="${esc(c.avatarUrl)}" alt="">` : ''}${c.isPlus ? '<span class="plus-mark">LANTERN PLUS</span>' : ''}</div>
       <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
         <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${c.isFollowing ? '팔로잉' : '팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${state.placeId ? `<a class="btn btn-outline" href="https://www.roblox.com/games/${encodeURIComponent(state.placeId)}" target="_blank" rel="noreferrer">Robux 후원 ↗</a>` : ''}</div></div>
       <div class="profile-stats"><span><strong>${Number(c.lanternFollowersCount || 0).toLocaleString()}</strong> LANTERN followers</span><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
@@ -918,11 +927,12 @@ function showUpload() {
     <form id="uploadForm" class="upload-editor-form">
       <label class="form-label">영상 제목</label><input class="field" name="title" maxlength="100" required placeholder="영상 제목을 입력하세요.">
       <label class="form-label">설명</label><textarea class="field" name="description" maxlength="700" placeholder="이 순간을 소개해 주세요."></textarea>
+      <label class="form-label">동영상 유형</label><select class="field" name="video_kind" id="videoKind"><option value="normal">일반 영상 · 최대 30분</option><option value="short">숏폼 · 최대 5분</option><option value="music">음악 롱폼 · 최대 12시간</option></select><label class="editor-check hidden" id="musicOnlyLabel"><input type="checkbox" name="music_only" value="yes" id="musicOnly"> 음악 전용 영상이며 게시 권한이 있습니다.</label>
       <label class="form-label">시청 연령</label><select class="field" name="age_restriction"><option value="0">전체 이용가 (검토 후 공개)</option><option value="19">19세 이상 (인증 시스템 준비 전 비공개)</option></select>
       <label class="form-label">영상 출처</label>
       <select class="field" name="source" id="uploadSource"><option value="pc_recording">PC 녹화 영상</option><option value="roblox_capture">Roblox 촬영</option><option value="other">다른 영상 프로그램</option></select>
-      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB · 재생 시간 제한 없음</label>
-      <div class="dropzone upload-dropzone"><input class="upload-file-input" type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,video/mp4,video/webm,video/quicktime"><label class="upload-file-button" for="uploadFile">내 기기에서 파일 선택</label><strong>MP4 · M4V · WebM · MOV</strong><span>컴퓨터 또는 휴대폰에 저장된 동영상 파일을 선택하세요. 재생 시간 제한 없음.</span></div>
+      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB · 유형별 재생 시간 제한 적용</label>
+      <div class="dropzone upload-dropzone"><input class="upload-file-input" type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,video/mp4,video/webm,video/quicktime"><label class="upload-file-button" for="uploadFile">내 기기에서 파일 선택</label><strong>MP4 · M4V · WebM · MOV</strong><span>컴퓨터 또는 휴대폰에 저장된 동영상 파일을 선택하세요. 유형별 재생 시간 제한 적용.</span></div>
       <div id="fileInfo" class="file-info hidden"></div>
       <section id="videoEditor" class="video-editor hidden">
         <div class="editor-heading"><div><div class="eyebrow">IN-BROWSER VIDEO EDITOR</div><h3>영상 편집기</h3></div><span class="editor-local-badge">기기에서 편집</span></div>
@@ -962,6 +972,10 @@ function showUpload() {
   let editedUrl = null;
   let editorDuration = 0;
   let durationTooLong = false;
+  const videoLimits = {normal:1800,short:300,music:43200};
+  const kindInput=$('#videoKind');
+  const updateKind=()=>{const music=kindInput.value==='music';$('#musicOnlyLabel').classList.toggle('hidden',!music);$('#musicOnly').required=music;if(!music)$('#musicOnly').checked=false;};
+  kindInput.addEventListener('change',updateKind);updateKind();
   let isExporting = false;
   let exportFrame = 0;
   let activeRecorder = null;
@@ -1032,7 +1046,7 @@ function showUpload() {
       return;
     }
     $('#fileInfo').classList.remove('hidden');
-    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB · 재생 시간 제한 없음`;
+    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB · 유형별 재생 시간 제한 적용`;
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     sourceUrl = URL.createObjectURL(originalFile);
     preview.src = sourceUrl;
@@ -1213,6 +1227,7 @@ function showUpload() {
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!originalFile) return toast('먼저 기기에서 업로드할 동영상 파일을 선택하세요.', 'error');
+    if(!editedBlob && editorDuration>videoLimits[kindInput.value]) return toast('영상 길이 제한: 일반 30분 / 숏폼 5분 / 음악 롱폼 12시간','error');
 
     const formData = new FormData(form);
     if (editedBlob) formData.set('video', editedBlob, 'lantern-edited.webm');
@@ -1249,8 +1264,9 @@ async function openAdminPanel() {
   if (!state.isAdmin) return toast('관리자 권한이 필요합니다.', 'error');
   try {
     const [data, support] = await Promise.all([api('/api/admin/pending'), api('/api/admin/support-requests')]);
-    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">검토 대기 영상입니다. 검증된 심사 시스템이 연동되기 전 전체 공개는 차단됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><span class="moderation-note">신청 등급: ${Number(v.age_restriction) === 19 ? '19세 이상' : '전체'}</span><button class="btn btn-outline" data-review="restrict" data-id="${esc(v.id)}">19세 제한 유지</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
-    $$('[data-review]').forEach(button => button.addEventListener('click', async () => {
+    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>플러스 권한 관리</h3><form id="plusAdminForm"><input class="field" name="userId" placeholder="가입한 Roblox 유저 ID" inputmode="numeric" pattern="[0-9]+" required><select class="field" name="enabled"><option value="true">플러스 지급</option><option value="false">플러스 해제</option></select><button class="btn btn-outline" type="submit">적용</button></form></section><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">검토 대기 영상입니다. 검증된 심사 시스템이 연동되기 전 전체 공개는 차단됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><span class="moderation-note">신청 등급: ${Number(v.age_restriction) === 19 ? '19세 이상' : '전체'}</span><button class="btn btn-outline" data-review="restrict" data-id="${esc(v.id)}">19세 제한 유지</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
+    $('#plusAdminForm')?.addEventListener('submit',async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.currentTarget));try{await api('/api/admin/plus',{method:'POST',body:JSON.stringify({userId:data.userId,enabled:data.enabled==='true'})});toast('플러스 권한이 적용되었습니다.');}catch(err){toast(err.message,'error');}});
+    $('[data-review]').forEach(button => button.addEventListener('click', async () => {
       try { await api(`/api/admin/videos/${encodeURIComponent(button.dataset.id)}/${button.dataset.review}`, { method: 'POST', body: '{}' }); button.closest('article').remove(); toast(button.dataset.review === 'restrict' ? '19세 제한을 적용했습니다. 현재 시청 불가 상태입니다.' : '영상이 거절되었습니다.'); if (!$('#pendingList article')) $('#pendingList').innerHTML = '<div class="empty-state">검토 대기 영상이 없습니다.</div>'; loadVideos(); }
       catch (err) { toast(err.message, 'error'); }
     }));
