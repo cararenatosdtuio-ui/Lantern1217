@@ -88,7 +88,7 @@ const SPAWN_EFFECTS = [
 const SPAWN_EFFECTS_BY_ID = new Map(SPAWN_EFFECTS.map(effect => [effect.id, effect]));
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'lantern.sqlite'));
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;')
 db.exec(`
 CREATE TABLE IF NOT EXISTS sessions (
   sid TEXT PRIMARY KEY,
@@ -812,8 +812,15 @@ function runFfmpegTranscode(inputPath, outputPath) {
 }
 
 app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next) => {
+  if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE) {
+    return res.status(503).json({error:'영구 영상 저장소가 연결되지 않아 업로드를 일시 중지했습니다. 기존 데이터 보호를 위한 조치입니다.'});
+  }
   upload.single('video')(req, res, err => {
-    if (err) return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? `업로드 한도(${Math.round(maxUploadBytes / 1024 / 1024)} MB)를 초과했습니다.` : err.message });
+    if (err) {
+      if (req.file?.path) fs.unlink(req.file.path, () => {});
+      if (['ENOSPC','EDQUOT','EACCES','EROFS'].includes(err.code)) return res.status(507).json({error:'서버 영상 저장 공간 또는 쓰기 권한을 확인해 주세요.'});
+      return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? `업로드 한도(${Math.round(maxUploadBytes / 1024 / 1024)} MB)를 초과했습니다.` : '영상 파일 업로드에 실패했습니다. 파일 형식과 네트워크를 확인해 주세요.' });
+    }
     next();
   });
 }, async (req, res) => {
@@ -862,9 +869,20 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   const id = makeId(12);
   // All new uploads are held until a real content review is completed.
   const ageRestriction = String(req.body.age_restriction) === '19' ? 19 : 0;
-  db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-    .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', finalFile.size, source, originalName, ageRestriction);
+  const storedPath = path.join(UPLOAD_DIR, path.basename(finalFile.filename));
+  try {
+    const fd = fs.openSync(storedPath, 'r');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const stored = fs.statSync(storedPath);
+    if (!stored.isFile() || stored.size !== finalFile.size || stored.size <= 0) throw new Error('Stored video size mismatch');
+    db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
+      .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', stored.size, source, originalName, ageRestriction);
+  } catch (error) {
+    fs.unlink(storedPath, () => {});
+    console.error('Video storage commit failed:', error.code || error.message);
+    return res.status(507).json({error:'영상 저장을 완료하지 못했습니다. 원본 파일은 기기에 남아 있으므로 다시 시도해 주세요.'});
+  }
   res.status(201).json({ ok: true, id, status: 'pending', source, ageRestriction, message: '업로드 완료 · 콘텐츠 검토 대기 중입니다.' });
 });
 

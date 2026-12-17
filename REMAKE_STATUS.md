@@ -1,9 +1,3 @@
-# LANTERN remake preview
+# LANTERN 2.1 remake
 
-- Remove 30-minute application limit; existing byte and rate limits remain.
-- Add owner-selected 19+ restriction and server-side block for restricted media, feed and comment actions.
-- Hold new uploads pending real content review; unrestricted approval disabled until trusted screening is integrated. No AI classification or age verification is connected yet.
-- Existing approved videos are unchanged by default; review of legacy videos is still necessary.
-- Preserve existing Roblox OAuth and artwork. Independent login not yet implemented.
-- Do not merge/deploy until SQLite and uploaded files have verified persistent storage and backup. Render Free local storage can disappear after redeployment.
-- Review and run integration tests before production.
+Existing site identity and routes retained. Shared UI restyled for desktop/mobile, navigation SVGs, home welcome, cards, video watch and upload dialogs. Storage write verification, SQLite busy timeout, explicit failed-upload responses and cleanup added. Production uploads are blocked unless an external persistent storage path is configured; this does not provision a volume or recover missing files. Render Free cannot guarantee retention. Do not merge/deploy without a verified backup of existing SQLite and uploads. Existing 2.0 preview review/age restrictions remain incomplete: no automatic classifier or verified adult playback. Run npm run check and integration tests before release.

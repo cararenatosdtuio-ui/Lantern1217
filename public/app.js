@@ -46,6 +46,7 @@ function stopModalResources() {
   if (liveChatSource) { liveChatSource.close(); liveChatSource = null; }
 }
 function showModal(html) {
+  $('.modal')?.classList.remove('video-watch-modal');
   stopModalResources();
   $$('.moment-feed-video').forEach(video => video.pause());
   $('#modalContent').innerHTML = html;
@@ -913,7 +914,7 @@ function showUpload() {
   if (!requireLogin('영상을 업로드하려면 Roblox 로그인하세요.')) return;
   const maxMb = Math.round(state.maxUploadBytes / 1024 / 1024);
   showModal(`<div class="eyebrow">LANTERN CREATOR STUDIO</div><h2>영상 업로드 & 편집</h2>
-    <p class="modal-sub">Roblox 촬영본이나 PC에 저장된 영상 파일을 올릴 수 있어요. 업로드 전 브라우저에서 자르기와 화면 비율, 속도, 음소거, 텍스트를 편집할 수 있습니다.</p>
+    <p class="modal-sub">게임, 음악, 일상 등 기기에 저장된 영상 파일을 올릴 수 있어요. 업로드 전 브라우저에서 자르기와 화면 비율, 속도, 음소거, 텍스트를 편집할 수 있습니다.</p>
     <form id="uploadForm" class="upload-editor-form">
       <label class="form-label">영상 제목</label><input class="field" name="title" maxlength="100" required placeholder="영상 제목을 입력하세요.">
       <label class="form-label">설명</label><textarea class="field" name="description" maxlength="700" placeholder="이 순간을 소개해 주세요."></textarea>
@@ -1235,9 +1236,12 @@ function showUpload() {
       if (xhr.status < 200 || xhr.status >= 300) return toast(result.error || '업로드 실패', 'error');
       closeModal();
       setPage('moments');
-      toast(result.message || '모먼트가 공개되었습니다.');
+      toast(result.message || '서버에 영상이 접수되었습니다.');
     };
-    xhr.onerror = () => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; toast('네트워크 오류로 업로드하지 못했어요.', 'error'); };
+    const uploadFailed = message => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; $('#uploadProgressText').textContent = message; toast(message, 'error'); };
+    xhr.onerror = () => uploadFailed('네트워크 오류로 업로드하지 못했어요. 파일을 다시 선택할 필요 없이 재시도하세요.');
+    xhr.onabort = () => uploadFailed('업로드가 취소되었습니다.');
+    xhr.ontimeout = () => uploadFailed('서버 응답 시간이 초과되었습니다.');
     xhr.send(formData);
   });
 }
