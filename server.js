@@ -279,7 +279,8 @@ function publicSpawnEffect(effectId) {
   return effect ? { id: effect.id, name: effect.name, symbol: effect.symbol, art: effect.art, threshold: effect.threshold } : null;
 }
 
-db.exec("CREATE TABLE IF NOT EXISTS lantern_plus (user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE)");
+// Separate verified Roblox status from obsolete manually granted LANTERN Plus.
+db.exec("CREATE TABLE IF NOT EXISTS roblox_plus_status (user_id TEXT PRIMARY KEY, subscribed INTEGER NOT NULL CHECK(subscribed IN (0,1)), checked_at INTEGER NOT NULL)");
 const videoColumns = new Set(db.prepare('PRAGMA table_info(videos)').all().map(column => column.name));
 if (!videoColumns.has('source')) db.exec("ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'other'");
 if (!videoColumns.has('video_kind')) db.exec("ALTER TABLE videos ADD COLUMN video_kind TEXT NOT NULL DEFAULT 'normal' CHECK(video_kind IN ('normal','short','music'))");
@@ -372,7 +373,8 @@ function sha256(value) { return crypto.createHash('sha256').update(value).digest
 function cleanText(value, max) { return String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max); }
 function hasPlus(id) {
   if (!id) return false;
-  return Boolean(db.prepare('SELECT 1 FROM lantern_plus WHERE user_id=?').get(String(id)));
+  const row=db.prepare('SELECT subscribed,checked_at FROM roblox_plus_status WHERE user_id=?').get(String(id));
+  return Boolean(row && row.subscribed===1 && row.checked_at > Date.now()-60*60*1000);
 }
 function safeUser(row) {
   return row ? {
@@ -1282,14 +1284,16 @@ app.post('/api/admin/support-requests/:id/close', requireAuth, requireCsrf, (req
   res.json({ ok: true });
 });
 
-app.post('/api/admin/plus', requireAuth, requireCsrf, (req,res)=>{
-  if (!isAdmin(req.session.userId)) return res.sendStatus(403);
+// Only a trusted Roblox experience server can report the official engine property.
+app.post('/api/roblox/plus-status', (req,res)=>{
+  const expected=String(process.env.ROBLOX_PLUS_BRIDGE_SECRET || '');
+  if(expected.length<32) return res.status(503).json({error:'Roblox Plus verification bridge is not configured'});
+  const supplied=String(req.get('x-lantern-bridge-secret') || '');
+  if(!crypto.timingSafeEqual(Buffer.from(sha256(supplied),'hex'),Buffer.from(sha256(expected),'hex'))) return res.sendStatus(403);
   const id=String(req.body.userId || '');
-  if (!/^\d{1,20}$/.test(id) || typeof req.body.enabled !== 'boolean') return res.status(400).json({error:'유저 ID와 플러스 상태를 확인하세요.'});
-  if (!db.prepare('SELECT 1 FROM users WHERE user_id=?').get(id)) return res.status(404).json({error:'가입한 사용자를 찾을 수 없습니다.'});
-  if (req.body.enabled) db.prepare('INSERT OR IGNORE INTO lantern_plus(user_id) VALUES (?)').run(id);
-  else db.prepare('DELETE FROM lantern_plus WHERE user_id=?').run(id);
-  res.json({ok:true,isPlus:hasPlus(id)});
+  if(!/^\d{1,20}$/.test(id) || typeof req.body.subscribed!=='boolean') return res.sendStatus(400);
+  db.prepare('INSERT INTO roblox_plus_status(user_id,subscribed,checked_at) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET subscribed=excluded.subscribed,checked_at=excluded.checked_at').run(id,req.body.subscribed?1:0,Date.now());
+  res.json({ok:true});
 });
 app.get('/api/admin/pending', requireAuth, (req, res) => {
   if (!isAdmin(req.session.userId)) return res.sendStatus(403);
