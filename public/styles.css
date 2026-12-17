@@ -190,3 +190,8 @@ html{background:#0f0f0f}body.yt-shell{background:#0f0f0f;color:#f1f1f1;font-fami
 .creator-banner-desc{color:var(--muted);line-height:1.55;min-height:42px}
 .creator-banner-meta{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:var(--muted);font-size:12px}
 .creator-banner-card .btn{margin-top:12px;width:100%}
+
+/* Remake preview: preserve existing LANTERN assets, improve upload readability. */
+.upload-editor-form .field { min-height:44px; border-radius:10px; }
+.upload-editor-form .form-label { font-weight:600; }
+.upload-editor-form .moderation-note { line-height:1.65; }

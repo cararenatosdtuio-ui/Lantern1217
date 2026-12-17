@@ -17,7 +17,7 @@ const { rateLimit } = require('express-rate-limit');
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const maxUploadBytes = Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024);
-const maxVideoDurationSeconds = 30 * 60;
+const maxVideoDurationSeconds = null; // No application-level runtime limit; storage/transport limits still apply.
 const MIN_LIVE_FOLLOWERS = 100;
 const ffprobeBinary = process.env.FFPROBE_PATH || ffprobeStatic?.path || 'ffprobe';
 const ROOT = __dirname;
@@ -280,6 +280,7 @@ function publicSpawnEffect(effectId) {
 
 const videoColumns = new Set(db.prepare('PRAGMA table_info(videos)').all().map(column => column.name));
 if (!videoColumns.has('source')) db.exec("ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'other'");
+if (!videoColumns.has('age_restriction')) db.exec("ALTER TABLE videos ADD COLUMN age_restriction INTEGER NOT NULL DEFAULT 0 CHECK (age_restriction IN (0,19))");
 if (!videoColumns.has('original_name')) db.exec("ALTER TABLE videos ADD COLUMN original_name TEXT NOT NULL DEFAULT ''");
 
 class SQLiteSessionStore extends session.Store {
@@ -597,7 +598,7 @@ app.get('/api/creators/:id', async (req, res) => {
       (SELECT COUNT(*) FROM likes l WHERE l.video_id=v.id) AS likes,
       (SELECT COUNT(*) FROM comments c WHERE c.video_id=v.id) AS comments,
       (SELECT 1 FROM likes l WHERE l.video_id=v.id AND l.user_id=?) AS viewer_liked
-    FROM videos v WHERE v.creator_id = ? AND v.status = 'approved' ORDER BY v.created_at DESC LIMIT 24`).all(req.session.userId || '', user.user_id);
+    FROM videos v WHERE v.creator_id = ? AND v.status = 'approved' AND v.age_restriction = 0 ORDER BY v.created_at DESC LIMIT 24`).all(req.session.userId || '', user.user_id);
   const lives = db.prepare(`SELECT id, title, description, created_at FROM lives WHERE creator_id = ? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 5`).all(user.user_id);
   const announcements = db.prepare(`SELECT id, title, body, created_at FROM channel_announcements WHERE creator_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.user_id);
   const lanternFollowersCount = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(user.user_id).count);
@@ -707,7 +708,7 @@ app.get('/api/videos', (req, res) => {
       (SELECT 1 FROM likes l WHERE l.video_id=v.id AND l.user_id=?) AS viewer_liked,
       (SELECT 1 FROM creator_follows f WHERE f.creator_id=v.creator_id AND f.follower_id=?) AS creator_followed
     FROM videos v JOIN users u ON u.user_id=v.creator_id
-    WHERE v.status='approved' ORDER BY v.created_at DESC LIMIT ?`).all(viewerId, viewerId, limit);
+    WHERE v.status='approved' AND v.age_restriction=0 ORDER BY v.created_at DESC LIMIT ?`).all(viewerId, viewerId, limit);
   res.json({ items: rows.map(v => ({
     id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source,
     createdAt: v.created_at, mediaUrl: `/media/${encodeURIComponent(v.id)}`,
@@ -717,12 +718,12 @@ app.get('/api/videos', (req, res) => {
 });
 
 app.get('/media/:id', (req, res) => {
-  const row = db.prepare("SELECT file_name, mime_type FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  const row = db.prepare("SELECT file_name, mime_type FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!row) return res.status(404).end();
   const file = path.join(UPLOAD_DIR, path.basename(row.file_name));
   if (!fs.existsSync(file)) return res.status(404).end();
   res.type(row.mime_type);
-  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('Cache-Control', 'private, no-store');
   res.sendFile(file);
 });
 
@@ -836,10 +837,7 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     }
     return res.status(415).json({ error: error.code === 'FFPROBE_TIMEOUT' ? error.message : '동영상 파일을 읽을 수 없습니다. 정상적인 MP4, M4V, WebM 또는 MOV 파일인지 확인해 주세요.' });
   }
-  if (durationSeconds > maxVideoDurationSeconds) {
-    fs.unlink(req.file.path, () => {});
-    return res.status(400).json({ error: '영상 길이는 최대 30분까지 업로드할 수 있습니다.' });
-  }
+  // Duration is probed for media validation, not used as an upload limit.
 
   let finalFile = req.file;
   const extension = path.extname(req.file.originalname || '').toLowerCase();
@@ -862,16 +860,23 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
 
   const id = makeId(12);
-  // Moments are published as soon as the upload and media validation finish.
-  // The existing report/moderation tools remain available for content-policy enforcement.
-  db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`)
-    .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', finalFile.size, source, originalName);
-  res.status(201).json({ ok: true, id, status: 'approved', source, mediaUrl: `/media/${encodeURIComponent(id)}`, message: '업로드가 완료되어 Moments에 바로 공개되었습니다.' });
+  // All new uploads are held until a real content review is completed.
+  const ageRestriction = String(req.body.age_restriction) === '19' ? 19 : 0;
+  db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
+    .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', finalFile.size, source, originalName, ageRestriction);
+  res.status(201).json({ ok: true, id, status: 'pending', source, ageRestriction, message: '업로드 완료 · 콘텐츠 검토 대기 중입니다.' });
 });
 
+// Owners may increase a restriction; they cannot remove a review-imposed restriction.
+app.patch('/api/videos/:id/age-restriction', requireAuth, requireCsrf, (req,res) => {
+  if (Number(req.body.ageRestriction) !== 19) return res.status(400).json({error:'연령 제한은 19세 이상으로만 강화할 수 있습니다.'});
+  const result = db.prepare('UPDATE videos SET age_restriction=19 WHERE id=? AND creator_id=?').run(req.params.id, req.session.userId);
+  if (!result.changes) return res.sendStatus(404);
+  res.json({ok:true, ageRestriction:19});
+});
 app.get('/api/videos/:id/comments', (req, res) => {
-  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
   const items = db.prepare(`SELECT c.id, c.body, c.created_at, u.user_id, u.username, u.display_name, u.avatar_url,
       (SELECT COUNT(*) FROM comment_reactions r WHERE r.comment_id=c.id AND r.reaction='like') AS likes_count,
@@ -882,7 +887,7 @@ app.get('/api/videos/:id/comments', (req, res) => {
 });
 
 app.post('/api/videos/:id/comments', requireAuth, requireCsrf, (req, res) => {
-  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
   const body = cleanText(req.body.body, 500);
   if (!body) return res.status(400).json({ error: '댓글 내용을 입력하세요.' });
@@ -894,7 +899,7 @@ app.post('/api/videos/:id/comments', requireAuth, requireCsrf, (req, res) => {
 app.post('/api/comments/:id/reaction', requireAuth, requireCsrf, (req, res) => {
   const reaction = ['like', 'dislike'].includes(req.body.reaction) ? req.body.reaction : null;
   if (!reaction) return res.status(400).json({ error: '좋아요 또는 싫어요를 선택하세요.' });
-  const comment = db.prepare(`SELECT c.id FROM comments c JOIN videos v ON v.id=c.video_id WHERE c.id=? AND v.status='approved'`).get(req.params.id);
+  const comment = db.prepare(`SELECT c.id FROM comments c JOIN videos v ON v.id=c.video_id WHERE c.id=? AND v.status='approved' AND v.age_restriction=0`).get(req.params.id);
   if (!comment) return res.status(404).json({ error: '댓글을 찾을 수 없습니다.' });
   const existing = db.prepare('SELECT reaction FROM comment_reactions WHERE comment_id=? AND user_id=?').get(req.params.id, req.session.userId);
   if (existing?.reaction === reaction) db.prepare('DELETE FROM comment_reactions WHERE comment_id=? AND user_id=?').run(req.params.id, req.session.userId);
@@ -908,7 +913,7 @@ app.post('/api/comments/:id/reaction', requireAuth, requireCsrf, (req, res) => {
 });
 
 app.post('/api/videos/:id/like', requireAuth, requireCsrf, (req, res) => {
-  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved'").get(req.params.id);
+  const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
   const existing = db.prepare('SELECT 1 FROM likes WHERE video_id=? AND user_id=?').get(req.params.id, req.session.userId);
   if (existing) db.prepare('DELETE FROM likes WHERE video_id=? AND user_id=?').run(req.params.id, req.session.userId);
@@ -1238,15 +1243,17 @@ app.post('/api/admin/support-requests/:id/close', requireAuth, requireCsrf, (req
 
 app.get('/api/admin/pending', requireAuth, (req, res) => {
   if (!isAdmin(req.session.userId)) return res.sendStatus(403);
-  const items = db.prepare(`SELECT v.id, v.title, v.description, v.created_at, v.size_bytes, v.source, v.original_name, u.user_id, u.username
+  const items = db.prepare(`SELECT v.id, v.title, v.description, v.created_at, v.size_bytes, v.source, v.original_name, v.age_restriction, u.user_id, u.username
     FROM videos v JOIN users u ON u.user_id=v.creator_id WHERE v.status='pending' ORDER BY v.created_at ASC`).all();
   res.json({ items });
 });
 app.post('/api/admin/videos/:id/:decision', requireAuth, requireCsrf, (req, res) => {
   if (!isAdmin(req.session.userId)) return res.sendStatus(403);
-  const status = req.params.decision === 'approve' ? 'approved' : req.params.decision === 'reject' ? 'rejected' : null;
+  const status = ['approve','restrict'].includes(req.params.decision) ? 'approved' : req.params.decision === 'reject' ? 'rejected' : null;
   if (!status) return res.status(400).json({ error: '잘못된 검토 명령입니다.' });
-  const result = db.prepare("UPDATE videos SET status=? WHERE id=? AND status='pending'").run(status, req.params.id);
+  // Until a trusted reviewer workflow exists, do not approve unrestricted uploads.
+  if (req.params.decision === 'approve') return res.status(503).json({error:'검증된 콘텐츠 심사 연동 후 전체 공개할 수 있습니다.'});
+  const result = db.prepare("UPDATE videos SET status=?, age_restriction=CASE WHEN ?='restrict' THEN 19 ELSE age_restriction END WHERE id=? AND status='pending'").run(status, req.params.decision, req.params.id);
   if (!result.changes) return res.status(404).json({ error: '검토 대기 영상을 찾지 못했습니다.' });
   res.json({ ok: true, status });
 });

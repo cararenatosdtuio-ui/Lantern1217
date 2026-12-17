@@ -1,6 +1,6 @@
 'use strict';
 
-const state = { user: null, csrf: '', robloxConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: 1800, robloxRedirectUri: '', persistentStorageConfigured: false, page: 'home', lives: [], videos: [], creators: [] };
+const state = { user: null, csrf: '', robloxConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: null, robloxRedirectUri: '', persistentStorageConfigured: false, page: 'home', lives: [], videos: [], creators: [] };
 let liveChatSource = null;
 let momentFeedObserver = null;
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -917,10 +917,11 @@ function showUpload() {
     <form id="uploadForm" class="upload-editor-form">
       <label class="form-label">영상 제목</label><input class="field" name="title" maxlength="100" required placeholder="영상 제목을 입력하세요.">
       <label class="form-label">설명</label><textarea class="field" name="description" maxlength="700" placeholder="이 순간을 소개해 주세요."></textarea>
+      <label class="form-label">시청 연령</label><select class="field" name="age_restriction"><option value="0">전체 이용가 (검토 후 공개)</option><option value="19">19세 이상 (인증 시스템 준비 전 비공개)</option></select>
       <label class="form-label">영상 출처</label>
       <select class="field" name="source" id="uploadSource"><option value="pc_recording">PC 녹화 영상</option><option value="roblox_capture">Roblox 촬영</option><option value="other">다른 영상 프로그램</option></select>
-      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB · 영상 길이 최대 30분</label>
-      <div class="dropzone upload-dropzone"><input class="upload-file-input" type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,video/mp4,video/webm,video/quicktime"><label class="upload-file-button" for="uploadFile">내 기기에서 파일 선택</label><strong>MP4 · M4V · WebM · MOV</strong><span>컴퓨터 또는 휴대폰에 저장된 동영상 파일을 선택하세요. 최대 30분.</span></div>
+      <label class="form-label">동영상 파일 · 최대 ${maxMb} MB · 재생 시간 제한 없음</label>
+      <div class="dropzone upload-dropzone"><input class="upload-file-input" type="file" id="uploadFile" name="video" accept=".mp4,.m4v,.webm,.mov,video/mp4,video/webm,video/quicktime"><label class="upload-file-button" for="uploadFile">내 기기에서 파일 선택</label><strong>MP4 · M4V · WebM · MOV</strong><span>컴퓨터 또는 휴대폰에 저장된 동영상 파일을 선택하세요. 재생 시간 제한 없음.</span></div>
       <div id="fileInfo" class="file-info hidden"></div>
       <section id="videoEditor" class="video-editor hidden">
         <div class="editor-heading"><div><div class="eyebrow">IN-BROWSER VIDEO EDITOR</div><h3>영상 편집기</h3></div><span class="editor-local-badge">기기에서 편집</span></div>
@@ -946,7 +947,7 @@ function showUpload() {
         <p class="moderation-note">편집은 이 브라우저에서 처리돼요. 원본 파일은 편집 버튼을 누르지 않으면 그대로 업로드할 수 있습니다. 대용량 영상은 PC 성능과 브라우저에 따라 시간이 걸릴 수 있어요.</p>
       </section>
       <div class="editor-upload-progress hidden" id="uploadProgressWrap"><div class="editor-progress-track"><span id="uploadProgressBar"></span></div><span id="uploadProgressText">업로드 준비 중...</span></div>
-      <p class="moderation-note">업로드와 파일 검증이 끝나면 Moments에 즉시 공개됩니다. 본인이 권리를 가진 영상만 업로드하고, 저작권이 있는 음악·타인의 개인정보가 포함된 영상은 게시하지 마세요.</p>
+      <p class="moderation-note">모든 영상은 콘텐츠 검토 전까지 비공개입니다. 19세 제한 영상은 성인 인증이 준비되기 전까지 시청할 수 없습니다. 본인이 권리를 가진 영상만 업로드하고, 저작권이 있는 음악·타인의 개인정보가 포함된 영상은 게시하지 마세요.</p>
       <div class="modal-actions"><button class="btn btn-primary" id="submitUpload" type="submit">영상 업로드</button><button class="btn btn-outline" type="button" id="cancelUpload">취소</button></div>
     </form>`);
 
@@ -1030,7 +1031,7 @@ function showUpload() {
       return;
     }
     $('#fileInfo').classList.remove('hidden');
-    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB · 길이 최대 30분`;
+    $('#fileInfo').textContent = `${originalFile.name} · ${(originalFile.size / 1024 / 1024).toFixed(1)} MB · 재생 시간 제한 없음`;
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     sourceUrl = URL.createObjectURL(originalFile);
     preview.src = sourceUrl;
@@ -1054,13 +1055,9 @@ function showUpload() {
   });
   preview.addEventListener('loadedmetadata', () => {
     editorDuration = Number.isFinite(preview.duration) ? preview.duration : 0;
-    durationTooLong = editorDuration > (state.maxVideoDurationSeconds || 1800);
+    durationTooLong = false;
     $('#submitUpload').disabled = durationTooLong;
-    if (durationTooLong) {
-      $('#editorDuration').textContent = '30분 초과 · 업로드할 수 없습니다.';
-      toast('영상은 최대 30분까지만 업로드할 수 있어요.', 'error');
-      return;
-    }
+
     $('#trimStart').value = '0'; $('#trimEnd').value = editorDuration.toFixed(1);
     $('#trimStart').max = editorDuration; $('#trimEnd').max = editorDuration;
     $('#trimStartRange').max = editorDuration; $('#trimEndRange').max = editorDuration;
@@ -1215,7 +1212,7 @@ function showUpload() {
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!originalFile) return toast('먼저 기기에서 업로드할 동영상 파일을 선택하세요.', 'error');
-    if (durationTooLong) return toast('영상은 최대 30분까지만 업로드할 수 있어요.', 'error');
+
     const formData = new FormData(form);
     if (editedBlob) formData.set('video', editedBlob, 'lantern-edited.webm');
     const submitButton = $('#submitUpload');
@@ -1248,9 +1245,9 @@ async function openAdminPanel() {
   if (!state.isAdmin) return toast('관리자 권한이 필요합니다.', 'error');
   try {
     const [data, support] = await Promise.all([api('/api/admin/pending'), api('/api/admin/support-requests')]);
-    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">새 업로드는 즉시 공개됩니다. 이 목록은 이전 버전에서 남은 검토 대기 영상을 처리할 때 사용합니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><button class="btn btn-primary" data-review="approve" data-id="${esc(v.id)}">승인</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
+    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">검토 대기 영상입니다. 검증된 심사 시스템이 연동되기 전 전체 공개는 차단됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><span class="moderation-note">신청 등급: ${Number(v.age_restriction) === 19 ? '19세 이상' : '전체'}</span><button class="btn btn-outline" data-review="restrict" data-id="${esc(v.id)}">19세 제한 유지</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
     $$('[data-review]').forEach(button => button.addEventListener('click', async () => {
-      try { await api(`/api/admin/videos/${encodeURIComponent(button.dataset.id)}/${button.dataset.review}`, { method: 'POST', body: '{}' }); button.closest('article').remove(); toast(button.dataset.review === 'approve' ? '영상이 공개 승인되었습니다.' : '영상이 거절되었습니다.'); if (!$('#pendingList article')) $('#pendingList').innerHTML = '<div class="empty-state">검토 대기 영상이 없습니다.</div>'; loadVideos(); }
+      try { await api(`/api/admin/videos/${encodeURIComponent(button.dataset.id)}/${button.dataset.review}`, { method: 'POST', body: '{}' }); button.closest('article').remove(); toast(button.dataset.review === 'restrict' ? '19세 제한을 적용했습니다. 현재 시청 불가 상태입니다.' : '영상이 거절되었습니다.'); if (!$('#pendingList article')) $('#pendingList').innerHTML = '<div class="empty-state">검토 대기 영상이 없습니다.</div>'; loadVideos(); }
       catch (err) { toast(err.message, 'error'); }
     }));
     $$('[data-close-support]').forEach(button => button.addEventListener('click', async () => {
@@ -1298,7 +1295,7 @@ async function doSearch() {
 async function init() {
   try {
     const data = await api('/api/bootstrap');
-    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.persistentStorageConfigured = Boolean(data.persistentStorageConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = Number(data.maxVideoDurationSeconds) || 1800;
+    state.user = data.user; state.csrf = data.csrfToken; state.robloxConfigured = data.robloxConfigured; state.persistentStorageConfigured = Boolean(data.persistentStorageConfigured); state.minLiveFollowers = Number(data.minLiveFollowers) || 100; state.robloxRedirectUri = data.robloxRedirectUri || ''; state.placeId = data.robloxPlaceId; state.isAdmin = data.isAdmin; state.maxLiveViewers = Number(data.maxLiveViewers) || 3; state.maxUploadBytes = Number(data.maxUploadBytes) || state.maxUploadBytes; state.maxVideoDurationSeconds = data.maxVideoDurationSeconds;
   } catch (err) { toast(err.message, 'error'); }
   updateHeader();
   const storageWarning = $('#momentStorageWarning');
