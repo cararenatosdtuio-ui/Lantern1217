@@ -1,3 +1,4 @@
+(async function main(){
 'use strict';
 
 require('dotenv').config();
@@ -16,7 +17,10 @@ const { rateLimit } = require('express-rate-limit');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const maxUploadBytes = Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024);
+const cloudUrl=String(process.env.LANTERN_STORAGE_URL||'');
+const cloudSecret=String(process.env.LANTERN_STORAGE_SECRET||'');
+const cloudEnabled=Boolean(cloudUrl && cloudSecret.length>=32);
+const maxUploadBytes = Math.min(cloudEnabled?50*1024*1024:Infinity,Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024));
 const maxVideoDurationSeconds = 1800;
 const VIDEO_LIMITS = Object.freeze({normal:1800,short:300,music:43200});
 const MIN_LIVE_FOLLOWERS = 100;
@@ -26,7 +30,7 @@ const ROOT = __dirname;
 // Render Free does not provide persistent disks; without this setting, production data is ephemeral.
 const configuredDataDir = String(process.env.LANTERN_DATA_DIR || process.env.RENDER_DISK_PATH || '').trim();
 const DATA_DIR = configuredDataDir ? path.resolve(configuredDataDir) : path.join(ROOT, '.data');
-const HAS_CONFIGURED_PERSISTENT_STORAGE = Boolean(configuredDataDir);
+let HAS_CONFIGURED_PERSISTENT_STORAGE = Boolean(configuredDataDir);
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -88,7 +92,45 @@ const SPAWN_EFFECTS = [
 ];
 const SPAWN_EFFECTS_BY_ID = new Map(SPAWN_EFFECTS.map(effect => [effect.id, effect]));
 
-const db = new DatabaseSync(path.join(DATA_DIR, 'lantern.sqlite'));
+let cloudRevision=0;
+let cloudBroken=false;
+let persistTail=Promise.resolve();
+const dbPath=path.join(DATA_DIR,'lantern.sqlite');
+async function cloud(action,extra={}){
+  const response=await fetch(cloudUrl,{method:'POST',headers:{'Content-Type':'application/json','x-lantern-storage-secret':cloudSecret},body:JSON.stringify({action,...extra}),signal:AbortSignal.timeout(30000)});
+  if(!response.ok)throw new Error('Cloud storage '+action+' failed: '+response.status);
+  return response.json();
+}
+const snapshotKey=crypto.createHash('sha256').update('lantern-snapshot-v1:'+cloudSecret).digest();
+function encodeSnapshot(buffer){const iv=crypto.randomBytes(12);const cipher=crypto.createCipheriv('aes-256-gcm',snapshotKey,iv);const data=Buffer.concat([cipher.update(buffer),cipher.final()]);return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64');}
+function decodeSnapshot(value){const b=Buffer.from(value,'base64');const d=crypto.createDecipheriv('aes-256-gcm',snapshotKey,b.subarray(0,12));d.setAuthTag(b.subarray(12,28));return Buffer.concat([d.update(b.subarray(28)),d.final()]);}
+if(cloudEnabled){
+  const remote=await cloud('init');
+  cloudRevision=Number(remote.revision);
+  if(remote.snapshot){
+    const decoded=decodeSnapshot(remote.snapshot);
+    if(decoded.subarray(0,16).toString()!=='SQLite format 3\0')throw new Error('Invalid snapshot');
+    const temp=dbPath+'.restore';
+    fs.writeFileSync(temp,decoded,{mode:0o600});
+    for(const suffix of ['-wal','-shm'])fs.rmSync(dbPath+suffix,{force:true});
+    fs.renameSync(temp,dbPath);
+  }
+  HAS_CONFIGURED_PERSISTENT_STORAGE=true;
+}
+const db = new DatabaseSync(dbPath);
+function persistCloud(){
+  if(!cloudEnabled)return Promise.resolve();
+  const job=persistTail.then(async()=>{
+    if(cloudBroken)throw new Error('Cloud storage unavailable');
+    const temp=path.join(DATA_DIR,'snapshot-'+crypto.randomUUID()+'.sqlite');
+    try{
+      db.exec("VACUUM INTO '"+temp.replace(/'/g,"''")+"'");
+      const result=await cloud('snapshot',{revision:cloudRevision,snapshot:encodeSnapshot(fs.readFileSync(temp))});
+      cloudRevision=result.revision;
+    }catch(err){cloudBroken=true;throw err;}finally{fs.rmSync(temp,{force:true});}
+  });
+  persistTail=job.catch(()=>{});return job;
+}
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;')
 db.exec(`
 CREATE TABLE IF NOT EXISTS sessions (
@@ -247,9 +289,7 @@ if (!liveColumns.has('last_heartbeat_at')) db.exec('ALTER TABLE lives ADD COLUMN
 if (!liveColumns.has('spawn_effect_id')) db.exec('ALTER TABLE lives ADD COLUMN spawn_effect_id TEXT');
 // v1.7 is browser-screen-share only: end legacy RTMP sessions on upgrade.
 db.prepare("UPDATE lives SET status='ended', ended_at=COALESCE(ended_at, datetime('now')) WHERE transport <> 'webrtc' AND status IN ('starting','live')").run();
-function lanternFollowerCount(userId) {
-  return Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(String(userId)).count || 0);
-}
+function lanternFollowerCount(userId) { return followerCache.get(String(userId))?.count || 0; }
 function syncSpawnEffectUnlocks(userId, count = lanternFollowerCount(userId)) {
   const insert = db.prepare('INSERT OR IGNORE INTO creator_spawn_effect_unlocks (user_id, effect_id, followers_at_unlock) VALUES (?, ?, ?)');
   for (const effect of SPAWN_EFFECTS) {
@@ -382,6 +422,28 @@ app.use((req,res,next)=>{
     }
     next();
   } catch(err){next(err);}
+});
+// Persist successful mutations before acknowledging them to the browser.
+app.use((req,res,next)=>{
+  if(!cloudEnabled)return next();
+  const write=['POST','PUT','PATCH','DELETE'].includes(req.method)||req.path==='/auth/roblox/callback';
+  if(!write)return next();
+  if(cloudBroken)return res.status(503).json({error:'영구 저장소 연결 오류입니다. 저장이 중지되었습니다.'});
+  const end=res.end.bind(res);
+  let ending=false;
+  res.end=function(...args){
+    if(ending)return res;
+    ending=true;
+    if(res.statusCode>=400)return end(...args);
+    persistCloud().then(()=>end(...args)).catch(err=>{
+      console.error('Durable save failed:',err.message);
+      if(res.headersSent){res.destroy();return;}
+      const message=JSON.stringify({error:'영구 저장에 실패했습니다. 서버가 복구될 때까지 다시 시도하지 마세요.'});
+      res.statusCode=503;res.removeHeader('Location');res.removeHeader('ETag');res.setHeader('Content-Type','application/json');res.setHeader('Content-Length',Buffer.byteLength(message));end(message);
+    });
+    return res;
+  };
+  next();
 });
 app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'] }));
 
@@ -631,8 +693,7 @@ app.get('/api/creators', async (req, res) => {
   const items = await Promise.all(rows.map(async row => ({
     ...safeUser(row),
     followersCount: await getFollowerCount(row.user_id),
-    lanternFollowersCount: Number(row.lantern_followers_count || 0),
-    isFollowing: Boolean(req.session.userId && db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, row.user_id))
+    isFollowing: false
   })));
   res.json({ items });
 });
@@ -648,40 +709,23 @@ app.get('/api/creators/:id', async (req, res) => {
     FROM videos v WHERE v.creator_id = ? AND v.status = 'approved' AND v.age_restriction = 0 ORDER BY v.created_at DESC LIMIT 24`).all(req.session.userId || '', user.user_id);
   const lives = db.prepare(`SELECT id, title, description, created_at FROM lives WHERE creator_id = ? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 5`).all(user.user_id);
   const announcements = db.prepare(`SELECT id, title, body, created_at FROM channel_announcements WHERE creator_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.user_id);
-  const lanternFollowersCount = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(user.user_id).count);
-  const isFollowing = Boolean(req.session.userId && db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, user.user_id));
+  const isFollowing = false;
   const rewards = spawnEffectState(user.user_id);
-  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id), lanternFollowersCount, isFollowing }, videos, lives, announcements,
+  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id), isFollowing }, videos, lives, announcements,
     spawnEffects: { developer: rewards.developer, unlockedCount: rewards.unlockedCount, selectedEffect: rewards.selectedEffect } });
 });
 
-app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req, res) => {
-  if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
-  const creator = db.prepare('SELECT user_id FROM users WHERE user_id=?').get(req.params.id);
-  if (!creator) return res.status(404).json({ error: 'LANTERN 크리에이터를 찾을 수 없습니다.' });
-  if (String(req.session.userId) === String(req.params.id)) return res.status(400).json({ error: '자기 채널은 팔로우할 수 없습니다.' });
-  const existing = db.prepare('SELECT 1 FROM creator_follows WHERE follower_id=? AND creator_id=?').get(req.session.userId, req.params.id);
-  if (existing) db.prepare('DELETE FROM creator_follows WHERE follower_id=? AND creator_id=?').run(req.session.userId, req.params.id);
-  else db.prepare('INSERT INTO creator_follows (follower_id, creator_id) VALUES (?, ?)').run(req.session.userId, req.params.id);
-  const count = Number(db.prepare('SELECT COUNT(*) AS count FROM creator_follows WHERE creator_id=?').get(req.params.id).count);
-  syncSpawnEffectUnlocks(req.params.id, count);
-  res.json({ following: !existing, followersCount: count });
+app.post('/api/creators/:id/follow', requireAuth, requireCsrf, (req,res)=>{
+  return res.status(410).json({error:'Roblox 공식 프로필에서 팔로우하세요.'});
 });
 
 // Creator banners are ranked by LANTERN followers, recalculated on every request.
-app.get('/api/banners', (req, res) => {
-  const rows = db.prepare(`SELECT u.user_id, u.username, u.display_name, u.avatar_url,
-      s.banner_title, s.banner_description, s.updated_at,
-      (SELECT COUNT(*) FROM creator_follows f WHERE f.creator_id=u.user_id) AS followers_count
-    FROM creator_public_settings s JOIN users u ON u.user_id=s.user_id
-    WHERE s.banner_title <> ''
-    ORDER BY followers_count DESC, s.updated_at DESC LIMIT 30`).all();
-  res.json({ items: rows.map((row, index) => ({
-    rank: index + 1, creator: safeUser(row), title: row.banner_title,
-    description: row.banner_description, followersCount: Number(row.followers_count || 0)
-  })) });
+app.get('/api/banners', async (req,res)=>{
+  const rows=db.prepare("SELECT u.*,s.banner_title,s.banner_description FROM creator_public_settings s JOIN users u ON u.user_id=s.user_id WHERE s.banner_title <> '' LIMIT 100").all();
+  const ranked=await Promise.all(rows.map(async row=>({creator:safeUser(row),title:row.banner_title,description:row.banner_description,followersCount:await getFollowerCount(row.user_id)})));
+  ranked.sort((a,b)=>(b.followersCount??-1)-(a.followersCount??-1));
+  res.json({items:ranked.slice(0,30).map((row,i)=>({...row,rank:i+1}))});
 });
-
 app.get('/api/creators/:id/support', (req, res) => {
   if (!/^\d{1,20}$/.test(req.params.id)) return res.status(400).json({ error: '잘못된 Roblox User ID입니다.' });
   const row = db.prepare('SELECT roblox_gamepass_id FROM creator_public_settings WHERE user_id=?').get(req.params.id);
@@ -706,14 +750,7 @@ app.post('/api/me/creator-settings', requireAuth, requireCsrf, (req, res) => {
   res.json({ ok: true, bannerTitle, bannerDescription, robloxGamepassId: rawPassId });
 });
 
-app.get('/api/me/following', requireAuth, (req, res) => {
-  const rows = db.prepare(`SELECT u.user_id, u.username, u.display_name, u.profile_url, u.avatar_url, f.created_at,
-      (SELECT COUNT(*) FROM creator_follows cf WHERE cf.creator_id=u.user_id) AS lantern_followers_count
-    FROM creator_follows f JOIN users u ON u.user_id=f.creator_id
-    WHERE f.follower_id=? ORDER BY f.created_at DESC LIMIT 100`).all(req.session.userId);
-  res.json({ items: rows.map(row => ({ ...safeUser(row), followedAt: row.created_at, lanternFollowersCount: Number(row.lantern_followers_count || 0) })) });
-});
-
+app.get('/api/me/following', requireAuth, (req,res)=>res.json({items:[],profileUrl:'https://www.roblox.com/users/'+encodeURIComponent(req.session.userId)+'/profile'}));
 app.get('/api/me/spawn-effects', requireAuth, (req, res) => {
   res.json(spawnEffectState(req.session.userId));
 });
@@ -763,15 +800,19 @@ app.get('/api/videos', (req, res) => {
   res.json({ items: rows.map(v => ({
     id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source, videoKind:v.video_kind, durationSeconds:v.duration_seconds,
     createdAt: v.created_at, mediaUrl: `/media/${encodeURIComponent(v.id)}`,
-    likes: v.likes_count, comments: v.comments_count, liked: Boolean(v.viewer_liked), isFollowingCreator: Boolean(v.creator_followed),
+    likes: v.likes_count, comments: v.comments_count, liked: Boolean(v.viewer_liked), isFollowingCreator: false,
     creator: { userId: v.creator_id, username: v.username, displayName: v.display_name, avatarUrl: v.avatar_url }
   })) });
 });
 
-app.get('/media/:id', (req, res) => {
+app.get('/media/:id', async (req, res) => {
   const row = db.prepare("SELECT file_name, mime_type FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!row) return res.status(404).end();
   const file = path.join(UPLOAD_DIR, path.basename(row.file_name));
+  if(cloudEnabled){
+    try{const result=await cloud('read',{name:row.file_name});res.setHeader('Cache-Control','private, no-store');return res.redirect(302,result.url);}
+    catch(err){return res.status(503).end();}
+  }
   if (!fs.existsSync(file)) return res.status(404).end();
   res.type(row.mime_type);
   res.setHeader('Cache-Control', 'private, no-store');
@@ -939,6 +980,13 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     const stored = fs.statSync(storedPath);
     if (!stored.isFile() || stored.size !== finalFile.size || stored.size <= 0) throw new Error('Stored video size mismatch');
+    if(cloudEnabled){
+      if(stored.size>maxUploadBytes)throw new Error('File exceeds free storage limit');
+      const target=await cloud('upload',{name:finalFile.filename});
+      const mime=mimeByExtension[extension]||finalFile.mimetype||'video/mp4';
+      const uploadResponse=await fetch(target.url,{method:'PUT',headers:{'Content-Type':mime,'x-upsert':'false'},body:fs.readFileSync(storedPath),signal:AbortSignal.timeout(180000)});
+      if(!uploadResponse.ok)throw new Error('Cloud upload failed: '+uploadResponse.status);
+    }
     db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction, video_kind, duration_seconds)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
       .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', stored.size, source, originalName, ageRestriction, videoKind, durationSeconds);
@@ -947,6 +995,7 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     console.error('Video storage commit failed:', error.code || error.message);
     return res.status(507).json({error:'영상 저장을 완료하지 못했습니다. 원본 파일은 기기에 남아 있으므로 다시 시도해 주세요.'});
   }
+  if(cloudEnabled)fs.unlink(storedPath,()=>{});
   res.status(201).json({ ok: true, id, status: 'pending', source, ageRestriction, message: '업로드 완료 · 콘텐츠 검토 대기 중입니다.' });
 });
 
@@ -1017,7 +1066,7 @@ app.get('/api/live', (req, res) => {
   res.json({ items: rows.map(l => ({
     id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport, spawnEffect: publicSpawnEffect(l.spawn_effect_id),
     viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
-    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: Boolean(l.creator_followed) }
+    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: false }
   })) });
 });
 
@@ -1363,6 +1412,7 @@ app.use((err, req, res, _next) => {
 });
 
 async function startServer(){
+  if(cloudEnabled)await persistCloud();
   if(redisClient){await redisClient.connect();console.log('Shared session store connected');}
   app.listen(PORT, '0.0.0.0', () => {
   console.log(`LANTERN : Roblox Live is running at http://localhost:${PORT}`);
@@ -1373,3 +1423,5 @@ async function startServer(){
   });
 }
 startServer().catch(err=>{console.error('Startup failed:',err.code||err.message);process.exit(1);});
+
+})().catch(err=>{console.error('LANTERN initialization failed:',err.message);process.exit(1);});

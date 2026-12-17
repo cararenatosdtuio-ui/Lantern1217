@@ -33,7 +33,7 @@
     if (!root || !backdrop) return;
     root.innerHTML = `
       <div class="eyebrow">CREATOR SETTINGS</div><h2>내 배너 · Robux 후원</h2>
-      <p class="modal-sub">배너는 LANTERN 팔로워 수가 많은 순서로 자동 정렬됩니다. Robux 후원은 본인이 소유한 Roblox 게임 패스 구매 링크로 연결됩니다.</p>
+      <p class="modal-sub">배너는 Roblox 팔로워 수가 많은 순서로 자동 정렬됩니다. Robux 후원은 본인이 소유한 Roblox 게임 패스 구매 링크로 연결됩니다.</p>
       <form id="creatorSettingsForm">
         <label class="form-label">배너 제목</label><input class="field" name="bannerTitle" maxlength="60" placeholder="예: 공식 크리에이터 · 매일 영상 업로드">
         <label class="form-label">배너 소개</label><textarea class="field" name="bannerDescription" maxlength="160" rows="3" placeholder="배너에 표시할 짧은 소개"></textarea>
