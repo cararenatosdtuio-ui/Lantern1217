@@ -426,7 +426,8 @@ app.use((req,res,next)=>{
 // Persist successful mutations before acknowledging them to the browser.
 app.use((req,res,next)=>{
   if(!cloudEnabled)return next();
-  const write=['POST','PUT','PATCH','DELETE'].includes(req.method)||req.path==='/auth/roblox/callback';
+  const ephemeralLive=/^\/api\/live\/[^/]+\/(heartbeat|signals|join|leave)$/.test(req.path);
+  const write=!ephemeralLive&&(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.path==='/auth/roblox/callback');
   if(!write)return next();
   if(cloudBroken)return res.status(503).json({error:'영구 저장소 연결 오류입니다. 저장이 중지되었습니다.'});
   const end=res.end.bind(res);
@@ -524,7 +525,7 @@ app.get('/api/bootstrap', (req, res) => {
     robloxPlaceId: process.env.ROBLOX_PLACE_ID || null,
     isAdmin: Boolean(req.session.userId && isAdmin(req.session.userId)),
     browserScreenShare: true,
-    persistentStorageConfigured: HAS_CONFIGURED_PERSISTENT_STORAGE,
+    persistentStorageConfigured: HAS_CONFIGURED_PERSISTENT_STORAGE && !cloudBroken,
     minLiveFollowers: MIN_LIVE_FOLLOWERS,
     maxLiveViewers: Math.max(1, Math.min(8, Number(process.env.WEBRTC_MAX_VIEWERS) || 3)),
     maxUploadBytes: maxUploadBytes,
@@ -785,6 +786,11 @@ app.delete('/api/channel-announcements/:id', requireAuth, requireCsrf, (req, res
   res.json({ ok: true });
 });
 
+app.get('/api/me/videos',requireAuth,(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  const items=db.prepare('SELECT id,title,status,age_restriction AS ageRestriction,video_kind AS videoKind,duration_seconds AS durationSeconds,size_bytes AS sizeBytes,created_at AS createdAt FROM videos WHERE creator_id=? ORDER BY created_at DESC LIMIT 100').all(req.session.userId);
+  res.json({items});
+});
 app.get('/api/videos', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 24));
@@ -905,7 +911,7 @@ function runFfmpegTranscode(inputPath, outputPath) {
 }
 
 app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next) => {
-  if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE) {
+  if (cloudBroken || (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE)) {
     return res.status(503).json({error:'영구 영상 저장소가 연결되지 않아 업로드를 일시 중지했습니다. 기존 데이터 보호를 위한 조치입니다.'});
   }
   upload.single('video')(req, res, err => {
@@ -984,13 +990,24 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
       if(stored.size>maxUploadBytes)throw new Error('File exceeds free storage limit');
       const target=await cloud('upload',{name:finalFile.filename});
       const mime=mimeByExtension[extension]||finalFile.mimetype||'video/mp4';
-      const uploadResponse=await fetch(target.url,{method:'PUT',headers:{'Content-Type':mime,'x-upsert':'false'},body:fs.readFileSync(storedPath),signal:AbortSignal.timeout(180000)});
-      if(!uploadResponse.ok)throw new Error('Cloud upload failed: '+uploadResponse.status);
+      const signedUrl=new URL(target.url);
+      if(signedUrl.protocol!=='https:' || signedUrl.hostname!==new URL(cloudUrl).hostname)throw new Error('Invalid storage endpoint');
+      const uploadResponse=await fetch(signedUrl,{method:'PUT',headers:{'Content-Type':mime,'Cache-Control':'max-age=0','x-upsert':'false'},body:fs.readFileSync(storedPath),signal:AbortSignal.timeout(180000)});
+      if(!uploadResponse.ok){console.error('Storage upload response:',uploadResponse.status,(await uploadResponse.text()).slice(0,300));throw new Error('Cloud upload failed: '+uploadResponse.status);}
+      await uploadResponse.arrayBuffer();
+      const read=await cloud('read',{name:finalFile.filename});
+      const verification=await fetch(read.url,{method:'GET',headers:{Range:'bytes=0-0'},signal:AbortSignal.timeout(15000)});
+      if(!verification.ok)throw new Error('Stored object cannot be read');
+      const range=verification.headers.get('content-range');
+      const length=range?Number(range.split('/').pop()):Number(verification.headers.get('content-length'));
+      await verification.body?.cancel();
+      if(length!==stored.size)throw new Error('Remote object size mismatch');
     }
     db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction, video_kind, duration_seconds)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
       .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', stored.size, source, originalName, ageRestriction, videoKind, durationSeconds);
   } catch (error) {
+    if(cloudEnabled){try{await cloud('remove',{name:finalFile.filename});}catch(cleanup){console.error('Cloud cleanup failed:',cleanup.message);}}
     fs.unlink(storedPath, () => {});
     console.error('Video storage commit failed:', error.code || error.message);
     return res.status(507).json({error:'영상 저장을 완료하지 못했습니다. 원본 파일은 기기에 남아 있으므로 다시 시도해 주세요.'});

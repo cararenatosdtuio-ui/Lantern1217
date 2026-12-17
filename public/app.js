@@ -34,7 +34,7 @@ function setPage(page) {
     if (momentFeedObserver) { momentFeedObserver.disconnect(); momentFeedObserver = null; }
     $$('.moment-feed-video').forEach(video => video.pause());
   }
-  if (page === 'live') return;
+  if (page === 'live') { void loadLives(); window.scrollTo({top:0}); return; }
   if (page === 'moments') loadVideos('momentGrid');
   if (page === 'creators') loadCreators();
   if (page === 'effects') return;
@@ -178,7 +178,7 @@ async function loadLives() {
   try {
     const data = await api('/api/live'); state.lives = data.items || [];
     $('#liveGrid').innerHTML = state.lives.length ? state.lives.map(liveCard).join('') : '<div class="empty-state">아직 진행 중인 방송이 없어요. 첫 방송을 시작해 보세요.</div>';
-    $('#homeLiveGrid').innerHTML = state.lives.slice(0, 3).length ? state.lives.slice(0, 3).map(liveCard).join('') : '<div class="empty-state">현재 라이브가 없습니다. 가장 먼저 방송을 시작해 보세요.</div>';
+    if($('#homeLiveGrid')) $('#homeLiveGrid').innerHTML = state.lives.slice(0,3).length ? state.lives.slice(0,3).map(liveCard).join('') : '<div class="empty-state">현재 라이브가 없습니다.</div>';
     $('#statLive').textContent = String(state.lives.length).padStart(2, '0');
     if ($('#liveCountLabel')) $('#liveCountLabel').textContent = `${state.lives.length.toLocaleString()}개 방송`; 
   } catch (err) { toast(err.message, 'error'); }
@@ -343,7 +343,7 @@ function showCreateMenu() {
     </div>`);
   $('#chooseCreateUpload').addEventListener('click', () => { closeModal(); showUpload(); });
   $('#chooseCreateAnnouncement').addEventListener('click', () => { closeModal(); showAnnouncementComposer(); });
-  $('#chooseCreateLive')?.remove();
+  $('#chooseCreateLive')?.addEventListener('click',()=>{closeModal();showStudio();});
 }
 
 function showAnnouncementComposer() {
@@ -376,7 +376,7 @@ function openLive(item) {
     <div id="siteViewerStatus" class="live-status">방송자와 WebRTC로 직접 연결하는 중...</div>
     <div class="modal-actions">${String(item.creator.userId) !== String(state.user.userId) ? `<button class="btn btn-primary" id="followLiveCreator">${item.creator.isFollowing ? '팔로잉' : '채널 팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
     <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
-    <p class="moderation-note">방송자는 LANTERN 사이트에서 Roblox 게임 창을 직접 공유합니다. OBS, RTMP 서버, 스트림 키는 필요하지 않습니다. 영상은 방송자 PC에서 각 시청자에게 WebRTC로 전송됩니다.${item.spawnEffect ? ` 선택된 ${esc(item.spawnEffect.name)} 보상 효과도 LANTERN 시청 화면에 표시됩니다.` : ''}</p>`);
+    <p class="moderation-note">방송자는 OBS 가상 카메라 또는 화면 공유로 송출합니다. 스트림 키 방식은 지원하지 않습니다. 영상은 방송자 PC에서 각 시청자에게 WebRTC로 전송됩니다.${item.spawnEffect ? ` 선택된 ${esc(item.spawnEffect.name)} 보상 효과도 LANTERN 시청 화면에 표시됩니다.` : ''}</p>`);
 
   openSiteLiveViewer(item).catch(err => {
     const status = $('#siteViewerStatus');
@@ -507,12 +507,12 @@ async function openSiteLiveViewer(item) {
 }
 
 function openSiteBroadcastStudio(live) {
-  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>사이트에서 바로 방송</h2>
-    <p class="modal-sub">Roblox 게임 창을 선택하면 이 사이트가 화면을 직접 방송합니다. 외부 방송 프로그램이나 스트림 키는 필요하지 않습니다.</p>
+  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>OBS / 화면 공유 라이브</h2>
+    <p class="modal-sub">OBS의 가상 카메라 또는 화면 공유를 선택하여 브라우저에서 방송합니다. 스트림 키 방식은 지원하지 않습니다.</p>
     <div class="live-video-stage"><video id="siteHostPreview" class="video-player" autoplay muted playsinline></video><div id="siteHostChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div></div>
     <div id="siteHostStatus" class="live-status">방송 방이 만들어졌어요. 아래 버튼을 눌러 Roblox 게임 창을 선택하세요.</div>
     <div class="stream-details"><strong>방송 정보</strong><p class="moderation-note">${esc(live.title)} · 최대 동시 시청 ${Number(live.maxViewers || state.maxLiveViewers)}명</p><p class="moderation-note">시청자 채팅은 방송 영상 위에 실시간 말풍선으로 표시됩니다.</p><p class="moderation-note">화면 선택 창에서 <strong>Roblox 게임 창</strong>을 고르세요. 게임 소리 공유 옵션이 보이면 함께 켜 주세요. 마이크 권한을 허용하지 않아도 화면 방송은 시작할 수 있습니다.</p></div>
-    <div class="site-live-controls"><button class="btn btn-primary" id="startScreenLive">Roblox 게임 화면 공유로 방송 시작</button></div>
+    <div class="stream-details"><strong>OBS 연결</strong><p class="moderation-note">OBS에서 장면을 만든 뒤 가상 카메라 시작을 누르세요. OBS 화면을 선택하면 해당 장면이 전송됩니다. 오디오는 가상 카메라에 포함되지 않으며 아래에서 마이크 또는 별도 오디오 입력을 선택할 수 있습니다.</p><label class="form-label">오디오 입력 (선택)</label><select class="field" id="obsAudio"><option value="off">오디오 없음</option><option value="default">기본 마이크</option></select><button type="button" class="btn btn-outline" id="refreshObsAudio">오디오 장치 검색</button></div><div class="site-live-controls"><button class="btn btn-primary" id="startObsLive">OBS 가상 카메라 방송</button><button class="btn btn-outline" id="startScreenLive">화면 공유 방송</button></div>
     <div class="modal-actions"><button class="btn btn-outline" id="endSiteLive">방송 종료</button></div>
     <p class="moderation-note">Roblox 게임 창을 선택해 주세요. 채팅 오버레이는 LANTERN 시청 화면의 게임 영상 위에 표시됩니다. Roblox 게임 클라이언트 자체 화면에 직접 삽입되는 것은 아닙니다. HTTPS 환경이 필요하고, 브라우저 탭을 닫거나 화면 공유를 중지하면 방송이 종료됩니다.</p>`);
 
@@ -629,18 +629,35 @@ function openSiteBroadcastStudio(live) {
     } catch (err) { if (!closed) setStatus(`연결 신호 확인 중: ${err.message}`); }
     finally { pollBusy = false; }
   }
-  async function beginCapture() {
+  async function beginCapture(mode='screen') {
     if (started || closed) return;
-    if (!window.isSecureContext || !navigator.mediaDevices?.getDisplayMedia) return toast('화면 방송은 HTTPS 웹사이트에서만 사용할 수 있어요.', 'error');
+    if (!window.isSecureContext || !navigator.mediaDevices) return toast('방송은 HTTPS 및 지원 브라우저에서만 가능합니다.', 'error');
     const screenButton = $('#startScreenLive');
-    if (screenButton) screenButton.disabled = true;
+    const obsButton = $('#startObsLive');
+    const disableButtons=value=>{if(screenButton)screenButton.disabled=value;if(obsButton)obsButton.disabled=value;};
+    disableButtons(true);
     try {
-      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: true, preferCurrentTab: false, selfBrowserSurface: 'exclude', systemAudio: 'include' });
+      if(mode==='obs'){
+        const media=navigator.mediaDevices;
+        let devices=await media.enumerateDevices();
+        if(!devices.some(d=>d.kind==='videoinput' && /OBS.*Virtual|OBS.*가상/i.test(d.label))){
+          const permission=await media.getUserMedia({video:true,audio:false});
+          try{devices=await media.enumerateDevices();}finally{permission.getTracks().forEach(t=>t.stop());}
+        }
+        const obs=devices.find(d=>d.kind==='videoinput' && /OBS.*Virtual|OBS.*가상/i.test(d.label));
+        if(!obs)throw new Error('OBS Virtual Camera를 찾지 못했습니다. OBS에서 가상 카메라를 시작한 후 다시 시도하세요.');
+        const audioId=$('#obsAudio')?.value||'off';
+        screenStream=await media.getUserMedia({video:{deviceId:{exact:obs.deviceId},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:30}},audio:audioId==='off'?false:audioId==='default'?true:{deviceId:{exact:audioId}}});
+      }else{
+        if(!navigator.mediaDevices.getDisplayMedia)throw new Error('이 브라우저는 화면 공유를 지원하지 않습니다.');
+        screenStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: true, preferCurrentTab: false, selfBrowserSurface: 'exclude', systemAudio: 'include' });
+      }
+      if(closed){screenStream.getTracks().forEach(t=>t.stop());return;}
       const screenVideoTrack = screenStream.getVideoTracks()[0];
       if (!screenVideoTrack) throw new Error('공유할 화면을 선택하지 않았습니다.');
       screenVideoTrack.contentHint = 'motion';
       localStream = new MediaStream(screenStream.getTracks());
-      if (!screenStream.getAudioTracks().length) {
+      if (mode==='screen' && !screenStream.getAudioTracks().length) {
         toast('화면은 공유되지만 게임 소리는 포함되지 않았어요. 화면 선택 창에서 오디오 공유를 켜 주세요.');
       }
       const screenTrack = screenStream.getVideoTracks()[0];
@@ -662,12 +679,16 @@ function openSiteBroadcastStudio(live) {
       await loadLives();
     } catch (err) {
       stopMedia();
-      if (screenButton) screenButton.disabled = false;
+      disableButtons(false);
       setStatus(`방송 시작 실패: ${err.message || '브라우저 권한 또는 서버 연결을 확인하세요.'}`);
       toast(err.message || '카메라 또는 마이크를 사용할 수 없습니다.', 'error');
     }
   }
-  $('#startScreenLive').addEventListener('click', () => beginCapture());
+  $('#startScreenLive').addEventListener('click', () => beginCapture('screen'));
+  $('#startObsLive').addEventListener('click',()=>beginCapture('obs'));
+  $('#refreshObsAudio').addEventListener('click',async()=>{
+    try{const media=navigator.mediaDevices;const permission=await media.getUserMedia({audio:true,video:false});try{const devices=await media.enumerateDevices();const select=$('#obsAudio');if(!select)return;select.replaceChildren(new Option('오디오 없음','off'),new Option('기본 마이크','default'));for(const d of devices.filter(x=>x.kind==='audioinput'&&x.deviceId!=='default'))select.add(new Option(d.label||'오디오 입력',d.deviceId));}finally{permission.getTracks().forEach(t=>t.stop());}}catch(err){toast('오디오 장치 검색 실패: '+err.message,'error');}
+  });
   $('#endSiteLive').addEventListener('click', async () => {
     await stopServerSession();
     window.__lanternLiveCleanup = null;
@@ -896,12 +917,12 @@ async function showStudio() {
     return;
   }
 
-  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>화면 공유로 라이브 시작</h2>
-    <p class="modal-sub">별도 방송 프로그램이나 스트림 키 없이 이 사이트에서 Roblox 게임 창을 직접 공유합니다.</p>
+  showModal(`<div class="eyebrow">LANTERN BROWSER LIVE</div><h2>라이브 방송 시작</h2>
+    <p class="modal-sub">OBS 가상 카메라 또는 브라우저 화면 공유 방식으로 방송할 수 있습니다.</p>
     <div class="moderation-note">방송 자격 확인 완료 · Roblox 팔로워 ${Number(eligibility.followersCount).toLocaleString()}명 / ${Number(eligibility.requiredFollowers).toLocaleString()}명 이상</div>
     <form id="liveForm"><label class="form-label" for="liveTitle">방송 제목</label><input class="field" id="liveTitle" name="title" maxlength="100" placeholder="오늘은 어떤 플레이를 할까요?" required>
     <label class="form-label" for="liveDescription">방송 소개 (선택)</label><textarea class="field" id="liveDescription" name="description" maxlength="700" placeholder="방송 내용을 소개해 주세요."></textarea>
-    <div class="stream-details"><strong>송출 방식: LANTERN 웹사이트 화면 공유</strong><p class="moderation-note">화면 선택 창에서 Roblox 게임 창을 선택하세요. Windows 화면 공유 창에 오디오 공유 옵션이 나오면 켜야 게임 소리도 전달됩니다. 마이크는 자동으로 요청하지 않습니다.</p><p class="moderation-note">기본 동시 시청 한도는 ${Number(state.maxLiveViewers || 3)}명입니다. 영상은 방송자 PC에서 WebRTC로 각 시청자에게 직접 전송됩니다.</p></div>
+    <div class="stream-details"><strong>송출 방식: OBS 가상 카메라 / 웹 화면 공유</strong><p class="moderation-note">화면 선택 창에서 Roblox 게임 창을 선택하세요. Windows 화면 공유 창에 오디오 공유 옵션이 나오면 켜야 게임 소리도 전달됩니다. 마이크는 자동으로 요청하지 않습니다.</p><p class="moderation-note">기본 동시 시청 한도는 ${Number(state.maxLiveViewers || 3)}명입니다. 영상은 방송자 PC에서 WebRTC로 각 시청자에게 직접 전송됩니다.</p></div>
     <div class="modal-actions"><button class="btn btn-primary" type="submit">방송 방 만들기</button><button class="btn btn-outline" type="button" id="cancelStudio">취소</button></div></form>`);
   $('#cancelStudio').addEventListener('click', closeModal);
   $('#liveForm').addEventListener('submit', async event => {
@@ -921,6 +942,10 @@ async function showStudio() {
   });
 }
 
+async function showMyVideos(){
+  if(!requireLogin('내 영상 목록을 확인하려면 로그인하세요.'))return;
+  try{const data=await api('/api/me/videos',{cache:'no-store'});showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>내 동영상</h2><p class="modal-sub">저장된 영상과 공개 상태를 확인할 수 있습니다. 심사 대기 영상 및 19세 영상은 공개 피드에 표시되지 않습니다.</p><div class="following-list">${data.items.length?data.items.map(v=>`<article class="following-item"><div><strong>${esc(v.title)}</strong><p class="moderation-note">${v.ageRestriction===19?'19세 제한 · 비공개':v.status==='approved'?'공개':v.status==='pending'?'저장 완료 · 심사 대기':v.status==='rejected'?'심사 거절':esc(v.status)} · ${(Number(v.sizeBytes||0)/1048576).toFixed(1)} MB</p></div></article>`).join(''):'<div class="empty-state">저장된 영상이 없습니다.</div>'}</div><button class="btn btn-primary" id="newUploadFromList">새 영상 업로드</button>`);$('#newUploadFromList').addEventListener('click',showUpload);}catch(err){toast(err.message,'error');}
+}
 function showUpload() {
   if (!requireLogin('영상을 업로드하려면 Roblox 로그인하세요.')) return;
   const maxMb = Math.round(state.maxUploadBytes / 1024 / 1024);
@@ -1240,6 +1265,8 @@ function showUpload() {
     xhr.open('POST', '/api/videos');
     xhr.withCredentials = true;
     xhr.setRequestHeader('x-csrf-token', state.csrf);
+    xhr.timeout=240000;
+    xhr.upload.onload=()=>{const el=$('#uploadProgressText');if(el)el.textContent='서버에서 영상 검사 및 영구 저장 중…';};
     xhr.upload.onprogress = event => {
       if (!event.lengthComputable) return;
       const percent = Math.round(event.loaded / event.total * 100);
@@ -1250,12 +1277,12 @@ function showUpload() {
       let result = {};
       try { result = JSON.parse(xhr.responseText); } catch { result = { error: xhr.responseText || '업로드 실패' }; }
       submitButton.disabled = false; submitButton.textContent = '영상 업로드';
-      if (xhr.status < 200 || xhr.status >= 300) return toast(result.error || '업로드 실패', 'error');
+      if (xhr.status < 200 || xhr.status >= 300) return uploadFailed(result.error || '업로드 실패');
       closeModal();
-      setPage('moments');
       toast(result.message || '서버에 영상이 접수되었습니다.');
+      void showMyVideos();
     };
-    const uploadFailed = message => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; $('#uploadProgressText').textContent = message; toast(message, 'error'); };
+    const uploadFailed = message => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; const el=$('#uploadProgressText');if(el)el.textContent=String(message).slice(0,350); toast(String(message).slice(0,350), 'error'); };
     xhr.onerror = () => uploadFailed('네트워크 오류로 업로드하지 못했어요. 파일을 다시 선택할 필요 없이 재시도하세요.');
     xhr.onabort = () => uploadFailed('업로드가 취소되었습니다.');
     xhr.ontimeout = () => uploadFailed('서버 응답 시간이 초과되었습니다.');
@@ -1308,7 +1335,7 @@ async function init() {
   updateHeader();
   const storageWarning = $('#momentStorageWarning');
   if (storageWarning) storageWarning.classList.toggle('hidden', state.persistentStorageConfigured);
-  await Promise.all([loadVideos()]);
+  await Promise.all([loadVideos(),loadLives()]);
   $('#loginBtn').addEventListener('click', () => {
     if (!state.robloxConfigured) { showRobloxSetup(); return; }
     window.location.href = '/auth/roblox';
@@ -1326,7 +1353,7 @@ async function init() {
     const matches = text => { const value = String(text || '').toLowerCase(); if (category === 'all') return true; if (category === 'roblox') return /roblox|로블록스|r\d+|blox/i.test(value); if (category === 'minecraft') return /minecraft|마인크래프트|마크/i.test(value); return /game|게임|플레이|rpg|simulator|obby/i.test(value); };
     const lives = state.lives.filter(item => matches(`${item.title} ${item.creator?.displayName || ''}`));
     const videos = state.videos.filter(item => matches(`${item.title} ${item.creator?.displayName || ''}`));
-    $('#homeLiveGrid').innerHTML = lives.length ? lives.slice(0, 3).map(liveCard).join('') : '<div class="empty-state">이 카테고리의 라이브가 없습니다.</div>';
+    if($('#homeLiveGrid')) $('#homeLiveGrid').innerHTML = lives.length ? lives.slice(0,3).map(liveCard).join('') : '<div class="empty-state">이 카테고리의 라이브가 없습니다.</div>';
     $('#homeMomentGrid').innerHTML = videos.length ? videos.map(momentCard).join('') : '<div class="empty-state">이 카테고리의 영상이 없습니다.</div>';
     setPage('home');
   }));
@@ -1345,6 +1372,7 @@ async function init() {
       if (name === 'studio') showStudio();
       if (name === 'create-menu') showCreateMenu();
       if (name === 'upload') showUpload();
+      if (name === 'my-videos') showMyVideos();
       if (name === 'channel') openChannel();
       if (name === 'following') showFollowingInfo();
       if (name === 'admin') openAdminPanel();
