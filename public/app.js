@@ -944,7 +944,7 @@ async function showStudio() {
 
 async function showMyVideos(){
   if(!requireLogin('내 영상 목록을 확인하려면 로그인하세요.'))return;
-  try{const data=await api('/api/me/videos',{cache:'no-store'});showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>내 동영상</h2><p class="modal-sub">저장된 영상과 공개 상태를 확인할 수 있습니다. 심사 대기 영상 및 19세 영상은 공개 피드에 표시되지 않습니다.</p><div class="following-list">${data.items.length?data.items.map(v=>`<article class="following-item"><div><strong>${esc(v.title)}</strong><p class="moderation-note">${v.ageRestriction===19?'19세 제한 · 비공개':v.status==='approved'?'공개':v.status==='pending'?'저장 완료 · 심사 대기':v.status==='rejected'?'심사 거절':esc(v.status)} · ${(Number(v.sizeBytes||0)/1048576).toFixed(1)} MB</p></div></article>`).join(''):'<div class="empty-state">저장된 영상이 없습니다.</div>'}</div><button class="btn btn-primary" id="newUploadFromList">새 영상 업로드</button>`);$('#newUploadFromList').addEventListener('click',showUpload);}catch(err){toast(err.message,'error');}
+  try{const data=await api('/api/me/videos',{cache:'no-store'});showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>내 동영상</h2><p class="modal-sub">저장된 영상과 공개 상태를 확인할 수 있습니다. 심사 대기 영상 및 19세 영상은 공개 피드에 표시되지 않습니다.</p><div class="following-list">${data.items.length?data.items.map(v=>`<article class="following-item"><div><strong>${esc(v.title)}</strong><p class="moderation-note">${v.ageRestriction===19?'19세 제한 · 비공개':v.status==='approved'?'공개':v.status==='pending'?'저장 완료 · 심사 대기':v.status==='rejected'?'심사 거절':esc(v.status)} · ${(Number(v.sizeBytes||0)/1048576).toFixed(1)} MB</p>${v.ageRestriction===0&&['pending','approved'].includes(v.status)?`<video controls playsinline preload="none" class="video-player" src="/media/${encodeURIComponent(v.id)}"></video>`:''}</div></article>`).join(''):'<div class="empty-state">저장된 영상이 없습니다.</div>'}</div><button class="btn btn-primary" id="newUploadFromList">새 영상 업로드</button>`);$('#newUploadFromList').addEventListener('click',showUpload);}catch(err){toast(err.message,'error');}
 }
 function showUpload() {
   if (!requireLogin('영상을 업로드하려면 Roblox 로그인하세요.')) return;
@@ -1251,7 +1251,7 @@ function showUpload() {
 
   $('#discardEdit').addEventListener('click', () => { clearEdited(); $('#editorProgressWrap').classList.add('hidden'); toast('편집본을 삭제했어요.'); });
   $('#cancelUpload').addEventListener('click', closeModal);
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!originalFile) return toast('먼저 기기에서 업로드할 동영상 파일을 선택하세요.', 'error');
     if(!editedBlob && editorDuration>videoLimits[kindInput.value]) return toast('영상 길이 제한: 일반 30분 / 숏폼 5분 / 음악 롱폼 12시간','error');
@@ -1264,7 +1264,15 @@ function showUpload() {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/videos');
     xhr.withCredentials = true;
-    xhr.setRequestHeader('x-csrf-token', state.csrf);
+    try {
+      const fresh=await api('/api/bootstrap',{cache:'no-store'});
+      if(!fresh.user)throw new Error('Roblox 로그인 정보가 만료되었습니다. 다시 로그인해 주세요.');
+      state.csrf=fresh.csrfToken;
+      xhr.setRequestHeader('x-csrf-token',state.csrf);
+    } catch(err) {
+      submitButton.disabled=false;submitButton.textContent='영상 업로드';
+      $('#uploadProgressText').textContent=err.message;toast(err.message,'error');return;
+    }
     xhr.timeout=240000;
     xhr.upload.onload=()=>{const el=$('#uploadProgressText');if(el)el.textContent='서버에서 영상 검사 및 영구 저장 중…';};
     xhr.upload.onprogress = event => {

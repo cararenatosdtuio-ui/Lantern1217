@@ -427,7 +427,7 @@ app.use((req,res,next)=>{
 app.use((req,res,next)=>{
   if(!cloudEnabled)return next();
   const ephemeralLive=/^\/api\/live\/[^/]+\/(heartbeat|signals|join|leave)$/.test(req.path);
-  const write=!ephemeralLive&&(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.path==='/auth/roblox/callback');
+  const write=!ephemeralLive&&!(req.method==='POST'&&req.path==='/api/videos')&&(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.path==='/auth/roblox/callback');
   if(!write)return next();
   if(cloudBroken)return res.status(503).json({error:'영구 저장소 연결 오류입니다. 저장이 중지되었습니다.'});
   const end=res.end.bind(res);
@@ -493,7 +493,7 @@ function ensureCsrf(req) {
   return req.session.csrfToken;
 }
 function requireAuth(req, res, next) {
-  if (!req.session.userId) return res.status(401).json({ error: 'Roblox 로그인이 필요합니다.' });
+  if (!req.session.userId || !db.prepare('SELECT 1 FROM users WHERE user_id=?').get(String(req.session.userId))) return res.status(401).json({ error: 'Roblox 로그인 정보가 만료되었습니다. 다시 로그인한 후 이용하세요.' });
   next();
 }
 function requireCsrf(req, res, next) {
@@ -812,7 +812,7 @@ app.get('/api/videos', (req, res) => {
 });
 
 app.get('/media/:id', async (req, res) => {
-  const row = db.prepare("SELECT file_name, mime_type FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
+  const row = db.prepare("SELECT file_name,mime_type FROM videos WHERE id=? AND age_restriction=0 AND (status='approved' OR (status='pending' AND creator_id=?))").get(req.params.id,String(req.session?.userId||''));
   if (!row) return res.status(404).end();
   const file = path.join(UPLOAD_DIR, path.basename(row.file_name));
   if(cloudEnabled){
@@ -910,6 +910,19 @@ function runFfmpegTranscode(inputPath, outputPath) {
   });
 }
 
+function insertVideoRecord(v){
+  return db.prepare(`INSERT INTO videos(id,creator_id,title,description,file_name,mime_type,size_bytes,source,original_name,status,age_restriction,video_kind,duration_seconds)
+    VALUES($id,$creator_id,$title,$description,$file_name,$mime_type,$size_bytes,$source,$original_name,'pending',$age_restriction,$video_kind,$duration_seconds)`).run(v);
+}
+function checkVideoSchema(){
+  const id='diagnostic-'+crypto.randomUUID();
+  db.exec('SAVEPOINT video_schema_test');
+  try{
+    db.prepare('INSERT INTO users(user_id,username,display_name,profile_url) VALUES (?,?,?,?)').run(id,'diagnostic','diagnostic','https://www.roblox.com/');
+    insertVideoRecord({id,creator_id:id,title:'diagnostic',description:'',file_name:id+'.mp4',mime_type:'video/mp4',size_bytes:1024,source:'other',original_name:'test.mp4',age_restriction:0,video_kind:'normal',duration_seconds:1});
+    console.log('Video database insert self-test passed');
+  }finally{db.exec('ROLLBACK TO video_schema_test; RELEASE video_schema_test');}
+}
 app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next) => {
   if (cloudBroken || (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE)) {
     return res.status(503).json({error:'영구 영상 저장소가 연결되지 않아 업로드를 일시 중지했습니다. 기존 데이터 보호를 위한 조치입니다.'});
@@ -1003,14 +1016,15 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
       await verification.body?.cancel();
       if(length!==stored.size)throw new Error('Remote object size mismatch');
     }
-    db.prepare(`INSERT INTO videos (id, creator_id, title, description, file_name, mime_type, size_bytes, source, original_name, status, age_restriction, video_kind, duration_seconds)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
-      .run(id, req.session.userId, title, description, finalFile.filename, mimeByExtension[extension] || finalFile.mimetype || 'video/mp4', stored.size, source, originalName, ageRestriction, videoKind, durationSeconds);
+    insertVideoRecord({id,creator_id:String(req.session.userId),title,description,file_name:finalFile.filename,mime_type:mimeByExtension[extension]||finalFile.mimetype||'video/mp4',size_bytes:Number(stored.size),source,original_name:originalName,age_restriction:ageRestriction,video_kind:videoKind,duration_seconds:Number(durationSeconds)});
+    await persistCloud();
   } catch (error) {
-    if(cloudEnabled){try{await cloud('remove',{name:finalFile.filename});}catch(cleanup){console.error('Cloud cleanup failed:',cleanup.message);}}
+    try{db.prepare('DELETE FROM videos WHERE id=?').run(id);}catch(cleanup){console.error('Video row cleanup failed:',cleanup.message);}
+    if(cloudEnabled && !cloudBroken){try{await cloud('remove',{name:finalFile.filename});}catch(cleanup){console.error('Cloud cleanup failed:',cleanup.message);}}
     fs.unlink(storedPath, () => {});
-    console.error('Video storage commit failed:', error.code || error.message);
-    return res.status(507).json({error:'영상 저장을 완료하지 못했습니다. 원본 파일은 기기에 남아 있으므로 다시 시도해 주세요.'});
+    console.error('Video storage commit failed:', error.code || '',error.message);
+    const sqlError=String(error.code||'').includes('SQLITE');
+    return res.status(sqlError?500:507).json({error:sqlError?'영상 데이터베이스 등록에 실패했습니다. (VIDEO_DB_WRITE)':'영상 파일 저장에 실패했습니다. (VIDEO_STORAGE_WRITE)'});
   }
   if(cloudEnabled)fs.unlink(storedPath,()=>{});
   res.status(201).json({ ok: true, id, status: 'pending', source, ageRestriction, message: '업로드 완료 · 콘텐츠 검토 대기 중입니다.' });
@@ -1429,6 +1443,7 @@ app.use((err, req, res, _next) => {
 });
 
 async function startServer(){
+  checkVideoSchema();
   if(cloudEnabled)await persistCloud();
   if(redisClient){await redisClient.connect();console.log('Shared session store connected');}
   app.listen(PORT, '0.0.0.0', () => {
