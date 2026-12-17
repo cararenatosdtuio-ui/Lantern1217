@@ -316,6 +316,29 @@ class SQLiteSessionStore extends session.Store {
     catch (error) { if (callback) callback(error); }
   }
 }
+// The separate session datastore survives web-service redeployments.
+const redisClient = process.env.REDIS_URL ? require('redis').createClient({url:process.env.REDIS_URL,disableOfflineQueue:true,socket:{connectTimeout:5000,reconnectStrategy:retries=>Math.min(250*2**Math.min(retries,5),5000)}}) : null;
+if(redisClient) redisClient.on('error',err=>console.error('Session store unavailable:',err.code||'connection error'));
+const SESSION_TTL=14*24*60*60;
+const sessionEncryptionKey=crypto.createHash('sha256').update('lantern-session-store-v1:'+requiredSecret).digest();
+function packSession(sess){
+  const iv=crypto.randomBytes(12), cipher=crypto.createCipheriv('aes-256-gcm',sessionEncryptionKey,iv);
+  const data=Buffer.concat([cipher.update(JSON.stringify(sess),'utf8'),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url');
+}
+function unpackSession(value){
+  const buf=Buffer.from(value,'base64url');
+  const decipher=crypto.createDecipheriv('aes-256-gcm',sessionEncryptionKey,buf.subarray(0,12));
+  decipher.setAuthTag(buf.subarray(12,28));
+  return JSON.parse(Buffer.concat([decipher.update(buf.subarray(28)),decipher.final()]).toString('utf8'));
+}
+class SharedSessionStore extends session.Store {
+  key(sid){return 'lantern:session:'+sha256(sid);}
+  get(sid,cb){redisClient.get(this.key(sid)).then(raw=>cb(null,raw?unpackSession(raw):null)).catch(cb);}
+  set(sid,sess,cb=()=>{}){redisClient.set(this.key(sid),packSession(sess),{EX:SESSION_TTL}).then(()=>cb()).catch(cb);}
+  touch(sid,sess,cb=()=>{}){redisClient.expire(this.key(sid),SESSION_TTL).then(()=>cb()).catch(cb);}
+  destroy(sid,cb=()=>{}){redisClient.del(this.key(sid)).then(()=>cb()).catch(cb);}
+}
 app.set('trust proxy', process.env.NODE_ENV === 'production' ? 1 : false);
 app.disable('x-powered-by');
 app.use(helmet({
@@ -337,11 +360,12 @@ app.use(helmet({
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 app.use(session({
-  store: new SQLiteSessionStore(),
+  store: redisClient ? new SharedSessionStore() : new SQLiteSessionStore(),
   name: 'lantern.sid',
   secret: requiredSecret,
   resave: false,
   saveUninitialized: false,
+  rolling: true,
   cookie: {
     httpOnly: true,
     sameSite: 'lax',
@@ -349,6 +373,16 @@ app.use(session({
     maxAge: 1000 * 60 * 60 * 24 * 14
   }
 }));
+// Restore the verified OAuth identity if the local SQLite filesystem was reset.
+app.use((req,res,next)=>{
+  try {
+    const u=req.session?.verifiedUser;
+    if(req.session?.userId && u && u.user_id===req.session.userId && !db.prepare('SELECT 1 FROM users WHERE user_id=?').get(u.user_id)){
+      db.prepare('INSERT OR IGNORE INTO users(user_id,username,display_name,profile_url,avatar_url) VALUES (?,?,?,?,?)').run(u.user_id,u.username,u.display_name,u.profile_url,u.avatar_url||null);
+    }
+    next();
+  } catch(err){next(err);}
+});
 app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'] }));
 
 const apiLimiter = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -547,6 +581,7 @@ app.get('/auth/roblox/callback', authLimiter, async (req, res) => {
       profile_url=excluded.profile_url, avatar_url=excluded.avatar_url, updated_at=datetime('now')`).run(user);
     await new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
     req.session.userId = user.user_id;
+    req.session.verifiedUser = user;
     ensureCsrf(req);
     await new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
     res.redirect('/?login=success');
@@ -559,7 +594,7 @@ app.get('/auth/roblox/callback', authLimiter, async (req, res) => {
 app.post('/auth/logout', requireAuth, requireCsrf, (req, res) => {
   req.session.destroy(err => {
     if (err) return res.status(500).json({ error: '로그아웃에 실패했습니다.' });
-    res.clearCookie('lantern.sid');
+    res.clearCookie('lantern.sid',{httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production'});
     res.json({ ok: true });
   });
 });
@@ -654,6 +689,10 @@ app.get('/api/creators/:id/support', (req, res) => {
   res.json({ gamepassId: row.roblox_gamepass_id, purchaseUrl: `https://www.roblox.com/game-pass/${encodeURIComponent(row.roblox_gamepass_id)}` });
 });
 
+app.get('/api/me/creator-settings', requireAuth, (req,res)=>{
+  const row=db.prepare('SELECT banner_title,banner_description,roblox_gamepass_id FROM creator_public_settings WHERE user_id=?').get(req.session.userId);
+  res.json({bannerTitle:row?.banner_title||'',bannerDescription:row?.banner_description||'',robloxGamepassId:row?.roblox_gamepass_id||''});
+});
 app.post('/api/me/creator-settings', requireAuth, requireCsrf, (req, res) => {
   const bannerTitle = cleanText(req.body.bannerTitle, 60);
   const bannerDescription = cleanText(req.body.bannerDescription, 160);
@@ -1323,10 +1362,14 @@ app.use((err, req, res, _next) => {
   res.status(500).json({ error: '서버 오류가 발생했습니다. 서버 로그를 확인하세요.' });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+async function startServer(){
+  if(redisClient){await redisClient.connect();console.log('Shared session store connected');}
+  app.listen(PORT, '0.0.0.0', () => {
   console.log(`LANTERN : Roblox Live is running at http://localhost:${PORT}`);
   if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE) {
     console.warn('WARNING: LANTERN_DATA_DIR is not configured. SQLite data and uploaded Moments are on ephemeral storage and can be lost on Render Free restarts/deploys.');
   }
   if (!isConfigured()) console.warn('Roblox OAuth is not configured. Add ROBLOX_CLIENT_ID to enable Roblox login (PKCE client secret is optional).');
-});
+  });
+}
+startServer().catch(err=>{console.error('Startup failed:',err.code||err.message);process.exit(1);});

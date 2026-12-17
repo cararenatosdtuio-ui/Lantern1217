@@ -1,6 +1,6 @@
 {
   "name": "lantern-roblox-live",
-  "version": "1.8.0",
+  "version": "2.2.2",
   "private": true,
   "description": "LANTERN : Roblox Live - browser screen-share WebRTC live streaming with self-hosted Coturn TURN relay, live chat and creator rewards",
   "main": "server.js",
@@ -19,6 +19,7 @@
     "express-session": "^1.18.1",
     "helmet": "^8.1.0",
     "multer": "^2.0.2",
-    "ffprobe-static": "npm:@w6s/ffprobe-static@3.1.1"
+    "ffprobe-static": "npm:@w6s/ffprobe-static@3.1.1",
+    "redis": "^4.7.0"
   }
 }
