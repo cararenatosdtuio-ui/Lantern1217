@@ -6,6 +6,7 @@ let momentFeedObserver = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+const badgeMarkup = creator => creator?.creatorBadge?.id === 'lantern-creator-100k' ? '<span class="creator-milestone-badge" title="LANTERN 100K 크리에이터 · Roblox 공식 인증과 별개" aria-label="LANTERN 팔로워 10만 달성 배지"><span aria-hidden="true">✦</span>100K</span>' : '';
 const profileLink = id => `https://www.roblox.com/users/${encodeURIComponent(id)}/profile`;
 const avatar = (url, sizeClass = '') => `<img class="avatar ${sizeClass}" src="${esc(url || '')}" alt="" onerror="this.style.visibility='hidden'">`;
 
@@ -94,7 +95,7 @@ function updateHeader() {
   $('#userMenu').classList.toggle('hidden', !state.user);
   $('#adminLink').classList.toggle('hidden', !state.isAdmin);
   if (state.user) {
-    $('#userDisplayName').textContent = state.user.displayName;
+    $('#userDisplayName').innerHTML = esc(state.user.displayName)+badgeMarkup(state.user);
     if (state.user.avatarUrl) $('#userAvatar').src = state.user.avatarUrl;
     else $('#userAvatar').removeAttribute('src');
   }
@@ -108,10 +109,10 @@ function liveCard(item) {
   const viewerLabel = `${Number(item.viewerCount || 0).toLocaleString()}명 시청 중`;
   return `<article class="video-card live-video-card" data-open-live="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 라이브 시청">
     <div class="video-thumb live-thumb">
-      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">LANTERN LIVE</span><strong>${esc(creatorName)}</strong><small>${esc(modeLabel)}</small>${effectTag}</div></div>
+      <div class="thumb-backdrop live-backdrop"><div class="thumb-orb"></div><div class="thumb-avatar">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : `<span>${initials}</span>`}</div><div class="thumb-caption"><span class="thumb-kicker">LANTERN LIVE</span><strong>${esc(creatorName)}${badgeMarkup(item.creator)}</strong><small>${esc(modeLabel)}</small>${effectTag}</div></div>
       <span class="video-badge live-badge"><i></i> LIVE</span><span class="video-duration">${esc(viewerLabel)}</span>
     </div>
-    <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">${esc(modeLabel)} · ${esc(viewerLabel)}</p></div></div>
+    <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}${badgeMarkup(item.creator)}</p><p class="video-card-meta">${esc(modeLabel)} · ${esc(viewerLabel)}</p></div></div>
   </article>`;
 }
 function momentCard(item) {
@@ -121,7 +122,7 @@ function momentCard(item) {
   const media = item.mediaUrl ? `<video class="moment-media" src="${esc(item.mediaUrl)}" muted playsinline preload="metadata"></video>` : '';
   return `<article class="video-card moment-card" data-open-video="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.title)} 영상 보기">
     <div class="video-thumb moment-thumb">${media}<div class="thumb-fallback"><span class="thumb-fallback-mark">▶</span><span>${esc(sourceLabel)}</span></div><span class="video-duration">${item.durationSeconds ? esc(new Date(Math.floor(item.durationSeconds)*1000).toISOString().slice(11,19).replace(/^00:/,'')) : esc(sourceLabel)}</span><span class="play-hover">▶</span><span class="moment-source">${sourceLabel}</span></div>
-    <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}</p><p class="video-card-meta">좋아요 ${Number(item.likes || 0).toLocaleString()}개</p></div></div>
+    <div class="video-card-info">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl, 'video-channel-avatar') : `<span class="avatar video-channel-avatar initials-avatar">${initials}</span>`}<div class="video-card-copy"><h3>${esc(item.title)}</h3><p class="video-channel-name">${esc(creatorName)}${badgeMarkup(item.creator)}</p><p class="video-card-meta">좋아요 ${Number(item.likes || 0).toLocaleString()}개</p></div></div>
   </article>`;
 }
 function momentFeedCard(item) {
@@ -132,7 +133,7 @@ function momentFeedCard(item) {
   return `<article class="moment-feed-slide" data-moment-slide data-moment-id="${esc(item.id)}">
     <video class="moment-feed-video" src="${esc(item.mediaUrl)}" playsinline muted loop preload="metadata" aria-label="${esc(item.title)}"></video>
     <div class="moment-feed-shade"></div>
-    <div class="moment-feed-copy"><span class="moment-feed-tag">LANTERN MOMENTS</span><strong>${esc(item.title)}</strong><p>${esc(description)}</p><button class="moment-feed-creator" data-profile="${esc(item.creator.userId)}">${esc(creatorName)} <span>@${esc(username)}</span></button></div>
+    <div class="moment-feed-copy"><span class="moment-feed-tag">LANTERN MOMENTS</span><strong>${esc(item.title)}</strong><p>${esc(description)}</p><button class="moment-feed-creator" data-profile="${esc(item.creator.userId)}">${esc(creatorName)}${badgeMarkup(item.creator)} <span>@${esc(username)}</span></button></div>
     <div class="moment-feed-rail">
       <button type="button" class="moment-feed-action ${item.liked ? 'active' : ''}" data-moment-action="like" data-moment-id="${esc(item.id)}" aria-label="좋아요"><span class="moment-action-icon">${item.liked ? '♥' : '♡'}</span><small data-moment-likes="${esc(item.id)}">${Number(item.likes || 0).toLocaleString()}</small></button>
       <button type="button" class="moment-feed-action" data-moment-action="comments" data-moment-id="${esc(item.id)}" aria-label="댓글"><span class="moment-action-icon">▤</span><small data-moment-comments="${esc(item.id)}">${Number(item.comments || 0).toLocaleString()}</small></button>
@@ -255,7 +256,7 @@ async function loadCreators(query = '') {
     const data = await api(`/api/creators${query ? `?q=${encodeURIComponent(query)}` : ''}`);
     state.creators = data.items || [];
     $('#creatorGrid').innerHTML = state.creators.length ? state.creators.map(c => `<article class="creator-card">
-      <div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div>
+      <div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}${badgeMarkup(c)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div>
       <div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div>
       <button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>
       ${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}" data-following="${c.isFollowing ? '1' : '0'}">${'Roblox 팔로우 ↗'}</button>` : ''}
@@ -328,9 +329,10 @@ async function openProfile(id) {
     const isOwnChannel = Boolean(state.user && String(state.user.userId) === String(c.userId));
     setPage('profile');
     $('#profileContent').innerHTML = `<div class="profile-cover ${c.isPlus ? 'plus-cover' : 'basic-cover'}">${c.isPlus && c.avatarUrl ? `<img class="profile-theme-avatar" src="${esc(c.avatarUrl)}" alt="">` : ''}${c.isPlus ? '<span class="plus-mark">ROBLOX PLUS</span>' : ''}</div>
-      <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
+      <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}${badgeMarkup(c)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
         <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${'Roblox 팔로우 ↗'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${isOwnChannel ? '<button class="btn btn-outline" data-feature-action="banner-settings">라이브 후원 설정</button>' : ''}</div></div>
       <div class="profile-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
+      <section class="creator-milestone-panel"><div><strong>✦ LANTERN 100K 크리에이터</strong><p>${c.creatorBadge?'팔로워 10만 명 달성 · 배지 획득 완료':c.followersCount==null?'팔로워 수 확인 중':`${Number(c.followersCount).toLocaleString()} / 100,000 Roblox 팔로워`}</p><small>사이트에 표시되는 Roblox 팔로워 수 기준 · Roblox 공식 인증 배지와 별개</small></div><a class="btn btn-outline" href="/roblox/lantern-creator-badge.lua" download>Roblox 게임 연동 스크립트</a></section>
       ${data.spawnEffects?.selectedEffect ? `<section class="profile-spawn-reward"><div class="section-heading"><div><div class="eyebrow">CREATOR REWARD</div><h2>대표 스폰 이펙트</h2></div><span class="reward-developer">Cararenato_Studio10 · FREE</span></div><div class="profile-spawn-reward-card">${rewardArt(data.spawnEffects.selectedEffect)}<div><strong>${esc(data.spawnEffects.selectedEffect.name)}</strong><p>Roblox 팔로워 달성 보상 · ${Number(data.spawnEffects.unlockedCount || 0)}개 해금</p><small>LANTERN LIVE 영상 화면에서 표시되는 효과</small></div></div></section>` : ''}
       <section class="channel-announcements"><div class="section-heading"><div><div class="eyebrow">CREATOR UPDATES</div><h2>채널 공지</h2></div>${isOwnChannel ? '<button class="btn btn-outline" id="writeChannelAnnouncement">＋ 공지 작성</button>' : ''}</div>
         <div class="channel-announcement-list">${announcements.length ? announcements.map(a => `<article class="channel-announcement-card"><div class="channel-announcement-head"><h3>${esc(a.title)}</h3><time class="channel-announcement-meta">${esc(a.created_at)}</time></div><p class="channel-announcement-body">${esc(a.body)}</p>${isOwnChannel ? `<div class="channel-announcement-actions"><button type="button" data-delete-announcement="${esc(a.id)}">공지 삭제</button></div>` : ''}</article>`).join('') : '<div class="empty-state">아직 등록된 채널 공지가 없습니다.</div>'}</div></section>
@@ -394,7 +396,7 @@ function openLive(item) {
       <div class="live-watch-main">
         <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div>${item.spawnEffect ? `<div class="live-spawn-effect-overlay">${rewardArt(item.spawnEffect, 'live-reward-art')}<strong>${esc(item.spawnEffect.name)}</strong><small>CREATOR MILESTONE REWARD</small></div>` : ''}</div>
         <div id="siteViewerStatus" class="live-status">방송자와 WebRTC로 직접 연결하는 중...</div>
-        <div class="live-watch-creator">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : '<span class="avatar live-creator-placeholder" aria-hidden="true">L</span>'}<div><strong>${esc(item.creator.displayName || item.creator.username)}</strong><small>@${esc(item.creator.username || 'Roblox')}</small></div><button class="btn btn-outline" id="followLiveCreator">Roblox 팔로우 ↗</button></div>
+        <div class="live-watch-creator">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : '<span class="avatar live-creator-placeholder" aria-hidden="true">L</span>'}<div><strong>${esc(item.creator.displayName || item.creator.username)}${badgeMarkup(item.creator)}</strong><small>@${esc(item.creator.username || 'Roblox')}</small></div><button class="btn btn-outline" id="followLiveCreator">Roblox 팔로우 ↗</button></div>
         <div class="live-watch-tools"><a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noopener noreferrer">프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
         <p class="moderation-note">방송자는 OBS WHIP, 가상 카메라 또는 화면 공유로 송출합니다. 영상은 WebRTC로 전송됩니다.</p>
       </div>
@@ -924,7 +926,7 @@ function appendLiveFloatingMessage(containerId, message) {
   item.className = 'live-floating-message';
   item.dataset.messageId = id;
   const name = document.createElement('strong');
-  name.textContent = String(message.display_name || message.displayName || message.username || 'Roblox 사용자').slice(0, 36);
+  name.innerHTML = esc(String(message.display_name || message.displayName || message.username || 'Roblox 사용자').slice(0,36))+badgeMarkup(message);
   const body = document.createElement('span');
   body.textContent = String(message.body || '').slice(0, 300);
   item.append(name, body);
@@ -941,7 +943,7 @@ function appendLiveChatMessage(message) {
   box.querySelector('.moderation-note')?.remove();
   const row = document.createElement('div');
   row.className = 'chat-message'; row.dataset.messageId = String(message.id);
-  row.innerHTML = `<strong>${esc(message.display_name || message.displayName || message.username || 'Roblox 사용자')}</strong><span>${esc(message.body)}</span>`;
+  row.innerHTML = `<strong>${esc(message.display_name || message.displayName || message.username || 'Roblox 사용자')}${badgeMarkup(message)}</strong><span>${esc(message.body)}</span>`;
   box.append(row);
   while (box.children.length > 100) box.firstElementChild.remove();
   if (atBottom) box.scrollTop = box.scrollHeight;
@@ -950,7 +952,7 @@ async function loadLiveMessages(liveId) {
   try {
     const data = await api(`/api/live/${encodeURIComponent(liveId)}/messages`);
     const box = $('#liveChatMessages'); if (!box) return;
-    box.innerHTML = data.items.length ? data.items.map(m => `<div class="chat-message" data-message-id="${esc(m.id)}"><strong>${esc(m.display_name)}</strong><span>${esc(m.body)}</span></div>`).join('') : '<p class="moderation-note">첫 메시지를 남겨보세요.</p>';
+    box.innerHTML = data.items.length ? data.items.map(m => `<div class="chat-message" data-message-id="${esc(m.id)}"><strong>${esc(m.display_name)}${badgeMarkup(m)}</strong><span>${esc(m.body)}</span></div>`).join('') : '<p class="moderation-note">첫 메시지를 남겨보세요.</p>';
     box.scrollTop = box.scrollHeight;
   } catch (err) { const box = $('#liveChatMessages'); if (box) box.textContent = err.message; }
 }
@@ -960,7 +962,7 @@ function momentSupportMarkup(item) {
   return `<div class="moment-support-container"><section id="liveSupportPanel" class="live-support-panel hidden" aria-labelledby="liveSupportTitle"><div class="live-support-head"><span class="live-support-heart" aria-hidden="true">♥</span><div><h3 id="liveSupportTitle">Robux 후원</h3><p>${esc(item.creator.displayName||item.creator.username)} 님의 영상을 응원하세요.</p></div><button type="button" id="closeLiveSupport" class="live-support-close" aria-label="후원 닫기">×</button></div><div id="liveSupportOffer" class="live-support-offer" role="status">등록된 후원을 확인하는 중...</div><form id="liveSupportMessageForm" class="live-support-message-form"><label for="liveSupportMessage">응원 댓글 (무료)</label><div class="live-support-message-row"><input class="field" id="liveSupportMessage" name="body" maxlength="450" required placeholder="응원 댓글 작성"><button type="submit" class="btn btn-outline">보내기</button></div><small>결제 여부와 관계없이 일반 댓글로 게시됩니다.</small></form></section><div class="live-chat-toolbar"><button id="toggleLiveSupport" class="live-support-toggle" type="button" aria-controls="liveSupportPanel" aria-expanded="false"><span aria-hidden="true">♥</span> 후원하기</button><a href="https://www.roblox.com/transactions" target="_blank" rel="noopener noreferrer">Robux 거래 내역 ↗</a></div></div>`;
 }
 async function openVideo(item) {
-  showModal(`<div class="eyebrow">MOMENTS</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)}</p>
+  showModal(`<div class="eyebrow">MOMENTS</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)}${badgeMarkup(item.creator)}</p>
     <video class="video-player" controls playsinline src="${esc(item.mediaUrl)}"></video>
     <p class="modal-sub">${esc(item.description || '')}</p>
     <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">${item.liked ? '♥' : '♡'} 좋아요 · ${Number(item.likes || 0)}</button>${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-outline" id="followVideoCreator">${'Roblox 팔로우 ↗'}</button>` : ''}<button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
@@ -1003,7 +1005,7 @@ async function loadComments(id) {
   try {
     const data = await api(`/api/videos/${encodeURIComponent(id)}/comments`);
     const list = $('#commentList'); if (!list) return;
-    list.innerHTML = data.items.length ? data.items.map(c => `<article class="moment-comment" data-comment-id="${esc(c.id)}"><div class="moment-comment-author">${avatar(c.avatar_url, 'comment-avatar')}<strong>${esc(c.display_name || c.username)}</strong><span>@${esc(c.username)}</span></div><p>${esc(c.body)}</p><div class="comment-reactions"><button type="button" class="reaction-button ${c.myReaction === 'like' ? 'active' : ''}" data-comment-reaction="like" data-comment-id="${esc(c.id)}">👍 ${Number(c.likes || 0)}</button><button type="button" class="reaction-button ${c.myReaction === 'dislike' ? 'active' : ''}" data-comment-reaction="dislike" data-comment-id="${esc(c.id)}">👎 ${Number(c.dislikes || 0)}</button></div></article>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
+    list.innerHTML = data.items.length ? data.items.map(c => `<article class="moment-comment" data-comment-id="${esc(c.id)}"><div class="moment-comment-author">${avatar(c.avatar_url, 'comment-avatar')}<strong>${esc(c.display_name || c.username)}${badgeMarkup(c)}</strong><span>@${esc(c.username)}</span></div><p>${esc(c.body)}</p><div class="comment-reactions"><button type="button" class="reaction-button ${c.myReaction === 'like' ? 'active' : ''}" data-comment-reaction="like" data-comment-id="${esc(c.id)}">👍 ${Number(c.likes || 0)}</button><button type="button" class="reaction-button ${c.myReaction === 'dislike' ? 'active' : ''}" data-comment-reaction="dislike" data-comment-id="${esc(c.id)}">👎 ${Number(c.dislikes || 0)}</button></div></article>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
     $$('[data-comment-reaction]', list).forEach(button => button.addEventListener('click', async () => {
       if (!requireLogin('댓글에 반응하려면 Roblox 로그인하세요.')) return;
       button.disabled = true;
@@ -1023,7 +1025,7 @@ async function openMomentComments(item, openSupport=false) {
       item.comments = data.items.length;
       const total = $('.moment-comment-total'); if (total) total.textContent = String(item.comments);
       const count = $(`[data-moment-comments="${CSS.escape(item.id)}"]`); if (count) count.textContent = item.comments.toLocaleString();
-      list.innerHTML = data.items.length ? data.items.map(c => `<article class="moment-comment" data-comment-id="${esc(c.id)}"><div class="moment-comment-author">${avatar(c.avatar_url, 'comment-avatar')}<strong>${esc(c.display_name || c.username || 'Roblox 사용자')}</strong><span>@${esc(c.username || '')}</span></div><p>${esc(c.body)}</p><div class="comment-reactions"><button type="button" class="reaction-button ${c.myReaction === 'like' ? 'active' : ''}" data-comment-reaction="like" data-comment-id="${esc(c.id)}">👍 ${Number(c.likes || 0)}</button><button type="button" class="reaction-button ${c.myReaction === 'dislike' ? 'active' : ''}" data-comment-reaction="dislike" data-comment-id="${esc(c.id)}">👎 ${Number(c.dislikes || 0)}</button></div></article>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
+      list.innerHTML = data.items.length ? data.items.map(c => `<article class="moment-comment" data-comment-id="${esc(c.id)}"><div class="moment-comment-author">${avatar(c.avatar_url, 'comment-avatar')}<strong>${esc(c.display_name || c.username || 'Roblox 사용자')}${badgeMarkup(c)}</strong><span>@${esc(c.username || '')}</span></div><p>${esc(c.body)}</p><div class="comment-reactions"><button type="button" class="reaction-button ${c.myReaction === 'like' ? 'active' : ''}" data-comment-reaction="like" data-comment-id="${esc(c.id)}">👍 ${Number(c.likes || 0)}</button><button type="button" class="reaction-button ${c.myReaction === 'dislike' ? 'active' : ''}" data-comment-reaction="dislike" data-comment-id="${esc(c.id)}">👎 ${Number(c.dislikes || 0)}</button></div></article>`).join('') : '<p class="moderation-note">첫 댓글을 남겨보세요.</p>';
       $$('[data-comment-reaction]', list).forEach(button => button.addEventListener('click', async () => {
         if (!requireLogin('댓글 반응은 Roblox 로그인 후 사용할 수 있습니다.')) return;
         button.disabled = true;
@@ -1171,7 +1173,7 @@ async function showStudio() {
 
 async function showMyVideos(){
   if(!requireLogin('내 영상 목록을 확인하려면 로그인하세요.'))return;
-  try{const data=await api('/api/me/videos',{cache:'no-store'});showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>내 동영상</h2><p class="modal-sub">저장된 영상과 공개 상태를 확인할 수 있습니다. 심사 대기 영상 및 19세 영상은 공개 피드에 표시되지 않습니다.</p><div class="following-list">${data.items.length?data.items.map(v=>`<article class="following-item"><div><strong>${esc(v.title)}</strong><p class="moderation-note">${v.ageRestriction===19?'19세 제한 · 비공개':v.status==='approved'?'공개':v.status==='pending'?'저장 완료 · 심사 대기':v.status==='rejected'?'심사 거절':esc(v.status)} · ${(Number(v.sizeBytes||0)/1048576).toFixed(1)} MB</p>${v.ageRestriction===0&&['pending','approved'].includes(v.status)?`<video controls playsinline preload="none" class="video-player" src="/media/${encodeURIComponent(v.id)}"></video>`:''}</div></article>`).join(''):'<div class="empty-state">저장된 영상이 없습니다.</div>'}</div><button class="btn btn-primary" id="newUploadFromList">새 영상 업로드</button>`);$('#newUploadFromList').addEventListener('click',showUpload);}catch(err){toast(err.message,'error');}
+  try{const data=await api('/api/me/videos',{cache:'no-store'});showModal(`<div class="eyebrow">CREATOR STUDIO</div><h2>내 동영상</h2><p class="modal-sub">저장된 영상과 공개 상태를 확인할 수 있습니다. 공개 완료 영상은 홈과 채널에서 확인할 수 있습니다. 기존 심사 대기 및 19세 영상은 비공개입니다.</p><div class="following-list">${data.items.length?data.items.map(v=>`<article class="following-item"><div><strong>${esc(v.title)}</strong><p class="moderation-note">${v.ageRestriction===19?'19세 제한 · 비공개':v.status==='approved'?'공개':v.status==='pending'?'저장 완료 · 심사 대기':v.status==='rejected'?'심사 거절':esc(v.status)} · ${(Number(v.sizeBytes||0)/1048576).toFixed(1)} MB</p>${v.ageRestriction===0&&['pending','approved'].includes(v.status)?`<video controls playsinline preload="none" class="video-player" src="/media/${encodeURIComponent(v.id)}"></video>`:''}</div></article>`).join(''):'<div class="empty-state">저장된 영상이 없습니다.</div>'}</div><button class="btn btn-primary" id="newUploadFromList">새 영상 업로드</button>`);$('#newUploadFromList').addEventListener('click',showUpload);}catch(err){toast(err.message,'error');}
 }
 function showUpload() {
   if (!requireLogin('영상을 업로드하려면 Roblox 로그인하세요.')) return;
@@ -1182,7 +1184,7 @@ function showUpload() {
       <label class="form-label">영상 제목</label><input class="field" name="title" maxlength="100" required placeholder="영상 제목을 입력하세요.">
       <label class="form-label">설명</label><textarea class="field" name="description" maxlength="700" placeholder="이 순간을 소개해 주세요."></textarea>
       <label class="form-label">동영상 유형</label><select class="field" name="video_kind" id="videoKind"><option value="normal">일반 영상 · 최대 30분</option><option value="short">숏폼 · 최대 5분</option><option value="music">음악 롱폼 · 최대 12시간</option></select><label class="editor-check hidden" id="musicOnlyLabel"><input type="checkbox" name="music_only" value="yes" id="musicOnly"> 음악 전용 영상이며 게시 권한이 있습니다.</label>
-      <label class="form-label">시청 연령</label><select class="field" name="age_restriction"><option value="0">전체 이용가 (검토 후 공개)</option><option value="19">19세 이상 (인증 시스템 준비 전 비공개)</option></select>
+      <label class="form-label">시청 연령</label><select class="field" name="age_restriction"><option value="0">전체 이용가 (저장 완료 후 바로 공개)</option><option value="19">19세 이상 (인증 시스템 준비 전 비공개)</option></select>
       <label class="form-label">영상 출처</label>
       <select class="field" name="source" id="uploadSource"><option value="pc_recording">PC 녹화 영상</option><option value="roblox_capture">Roblox 촬영</option><option value="other">다른 영상 프로그램</option></select>
       <label class="form-label">동영상 파일 · 최대 ${maxMb} MB · 유형별 재생 시간 제한 적용</label>
@@ -1212,8 +1214,8 @@ function showUpload() {
         <p class="moderation-note">편집은 이 브라우저에서 처리돼요. 원본 파일은 편집 버튼을 누르지 않으면 그대로 업로드할 수 있습니다. 대용량 영상은 PC 성능과 브라우저에 따라 시간이 걸릴 수 있어요.</p>
       </section>
       <div class="editor-upload-progress hidden" id="uploadProgressWrap"><div class="editor-progress-track"><span id="uploadProgressBar"></span></div><span id="uploadProgressText">업로드 준비 중...</span></div>
-      <p class="moderation-note">모든 영상은 콘텐츠 검토 전까지 비공개입니다. 19세 제한 영상은 성인 인증이 준비되기 전까지 시청할 수 없습니다. 본인이 권리를 가진 영상만 업로드하고, 저작권이 있는 음악·타인의 개인정보가 포함된 영상은 게시하지 마세요.</p>
-      <div class="modal-actions"><button class="btn btn-primary" id="submitUpload" type="submit">영상 업로드</button><button class="btn btn-outline" type="button" id="cancelUpload">취소</button></div>
+      <p class="moderation-note">전체 이용가 영상은 파일 검사 및 영구 저장 후 바로 공개됩니다. 목표 처리 시간은 전송 완료 후 30초이며 처리 시간은 파일 크기와 저장소 상태에 따라 달라집니다. 19세 제한 영상은 시청할 수 없습니다. 콘텐츠 안전성을 자동 심사하는 기능은 제공하지 않으며 신고된 영상은 운영자가 비공개 처리할 수 있습니다.</p>
+      <label class="editor-check"><input type="checkbox" name="content_declaration" value="yes" required> 게시할 권리가 있으며, 선택한 연령 등급에 적합하고 타인의 개인정보 및 불법·유해 콘텐츠를 포함하지 않음을 확인합니다.</label><div class="modal-actions"><button class="btn btn-primary" id="submitUpload" type="submit">영상 업로드</button><button class="btn btn-outline" type="button" id="cancelUpload">취소</button></div>
     </form>`);
 
   const form = $('#uploadForm');
@@ -1501,7 +1503,7 @@ function showUpload() {
       $('#uploadProgressText').textContent=err.message;toast(err.message,'error');return;
     }
     xhr.timeout=240000;
-    xhr.upload.onload=()=>{const el=$('#uploadProgressText');if(el)el.textContent='서버에서 영상 검사 및 영구 저장 중…';};
+    xhr.upload.onload=()=>{const el=$('#uploadProgressText');if(el)el.textContent='전송 완료 · 파일 검사 및 영구 저장 중 (30초 내 목표)…';};
     xhr.upload.onprogress = event => {
       if (!event.lengthComputable) return;
       const percent = Math.round(event.loaded / event.total * 100);
@@ -1515,6 +1517,7 @@ function showUpload() {
       if (xhr.status < 200 || xhr.status >= 300) return uploadFailed(result.error || '업로드 실패');
       closeModal();
       toast(result.message || '서버에 영상이 접수되었습니다.');
+      void loadVideos();
       void showMyVideos();
     };
     const uploadFailed = message => { submitButton.disabled = false; submitButton.textContent = '영상 업로드'; const el=$('#uploadProgressText');if(el)el.textContent=String(message).slice(0,350); toast(String(message).slice(0,350), 'error'); };
@@ -1527,11 +1530,14 @@ function showUpload() {
 async function openAdminPanel() {
   if (!state.isAdmin) return toast('관리자 권한이 필요합니다.', 'error');
   try {
-    const [data, support] = await Promise.all([api('/api/admin/pending'), api('/api/admin/support-requests')]);
-    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">검토 대기 영상입니다. 검증된 심사 시스템이 연동되기 전 전체 공개는 차단됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><span class="moderation-note">신청 등급: ${Number(v.age_restriction) === 19 ? '19세 이상' : '전체'}</span><button class="btn btn-outline" data-review="restrict" data-id="${esc(v.id)}">19세 제한 유지</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
+    const [data, support, reports]=await Promise.all([api('/api/admin/pending'),api('/api/admin/support-requests'),api('/api/admin/video-reports')]);
+    showModal(`<div class="eyebrow">ADMIN CENTER</div><h2>운영자 센터</h2><section><h3>기존 검토 대기 영상</h3><p class="modal-sub">검토 대기 영상입니다. 검증된 심사 시스템이 연동되기 전 전체 공개는 차단됩니다.</p><div id="pendingList">${data.items.length ? data.items.map(v => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(v.title)}</strong><p class="moderation-note">@${esc(v.username)} · ${esc(v.created_at)}</p><div class="modal-actions"><span class="moderation-note">신청 등급: ${Number(v.age_restriction) === 19 ? '19세 이상' : '전체'}</span><button class="btn btn-outline" data-review="restrict" data-id="${esc(v.id)}">19세 제한 유지</button><button class="btn btn-outline" data-review="reject" data-id="${esc(v.id)}">거절</button></div></article>`).join('') : '<div class="empty-state">검토 대기 영상이 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>영상 신고</h3><div id="videoReports">${reports.items.length?reports.items.map(r=>`<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(r.title)} · ${esc(r.reason)}</strong><p>${esc(r.details)}</p><a class="text-btn" href="/media/${encodeURIComponent(r.videoId)}" target="_blank" rel="noopener">영상 확인</a><div class="modal-actions"><button class="btn btn-outline" data-report-action="hide" data-report-id="${esc(r.id)}">영상 비공개</button><button class="btn btn-outline" data-report-action="dismiss" data-report-id="${esc(r.id)}">신고 닫기</button></div></article>`).join(''):'<div class="empty-state">접수된 영상 신고가 없습니다.</div>'}</div></section><section style="margin-top:24px"><h3>문의 및 개인정보 요청</h3><p class="modal-sub">이용자가 /support에서 제출한 요청입니다. 연락처는 회신 목적으로만 사용하세요.</p><div id="supportRequestList">${support.items.length ? support.items.map(item => `<article style="padding:13px 0;border-bottom:1px solid var(--line)"><strong>${esc(item.category)} · ${esc(item.status)}</strong><p class="moderation-note">${esc(item.createdAt)} · ${esc(item.email || '회신 이메일 없음')} · ${esc(item.userId || '비로그인')}</p><p>${esc(item.message)}</p>${item.status === 'open' ? `<button class="btn btn-outline" data-close-support="${esc(item.id)}">처리 완료</button>` : ''}</article>`).join('') : '<div class="empty-state">접수된 문의가 없습니다.</div>'}</div></section>`);
     $('[data-review]').forEach(button => button.addEventListener('click', async () => {
       try { await api(`/api/admin/videos/${encodeURIComponent(button.dataset.id)}/${button.dataset.review}`, { method: 'POST', body: '{}' }); button.closest('article').remove(); toast(button.dataset.review === 'restrict' ? '19세 제한을 적용했습니다. 현재 시청 불가 상태입니다.' : '영상이 거절되었습니다.'); if (!$('#pendingList article')) $('#pendingList').innerHTML = '<div class="empty-state">검토 대기 영상이 없습니다.</div>'; loadVideos(); }
       catch (err) { toast(err.message, 'error'); }
+    }));
+    $$('[data-report-action]').forEach(button=>button.addEventListener('click',async()=>{
+      try{await api(`/api/admin/video-reports/${encodeURIComponent(button.dataset.reportId)}/${button.dataset.reportAction}`,{method:'POST',body:'{}'});button.closest('article').remove();toast('신고 처리 완료');void loadVideos();}catch(err){toast(err.message,'error');}
     }));
     $$('[data-close-support]').forEach(button => button.addEventListener('click', async () => {
       try { await api(`/api/admin/support-requests/${encodeURIComponent(button.dataset.closeSupport)}/close`, { method: 'POST', body: '{}' }); button.closest('article').querySelector('strong').textContent += ' · 완료'; button.remove(); toast('문의 상태를 완료로 변경했습니다.'); }
@@ -1556,7 +1562,7 @@ async function doSearch() {
   try {
     const data = await api(`/api/creators?q=${encodeURIComponent(q)}`);
     const creators = data.items || [];
-    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}">${'Roblox 팔로우 ↗'}</button>` : ''}<a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
+    $('#searchCreatorGrid').innerHTML = creators.length ? creators.map(c => `<article class="creator-card"><div class="creator-top">${avatar(c.avatarUrl)}<div><div class="creator-name">${esc(c.displayName)}${badgeMarkup(c)}</div><div class="creator-handle">@${esc(c.username)}</div></div></div><div class="creator-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span></div><button class="btn btn-outline" data-profile="${esc(c.userId)}">채널 보기</button>${state.user && String(state.user.userId) !== String(c.userId) ? `<button class="btn btn-primary" data-follow-creator="${esc(c.userId)}">${'Roblox 팔로우 ↗'}</button>` : ''}<a class="text-btn" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a></article>`).join('') : '<div class="empty-state">일치하는 크리에이터가 없습니다.</div>';
     bindCreatorFollowButtons($('#searchCreatorGrid'));
   } catch (err) { $('#searchCreatorGrid').innerHTML = `<div class="empty-state">크리에이터 검색에 실패했어요: ${esc(err.message)}</div>`; }
 }
@@ -1570,6 +1576,7 @@ async function init() {
   const storageWarning = $('#momentStorageWarning');
   if (storageWarning) storageWarning.classList.toggle('hidden', state.persistentStorageConfigured);
   await Promise.all([loadVideos(),loadLives()]);
+  window.setInterval(()=>{if(!document.hidden&&state.page==='home'&&$('#modalBackdrop')?.classList.contains('hidden'))void loadVideos();},15000);
   $('#loginBtn').addEventListener('click', () => {
     if (!state.robloxConfigured) { showRobloxSetup(); return; }
     window.location.href = '/auth/roblox';
@@ -1624,3 +1631,4 @@ async function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
+

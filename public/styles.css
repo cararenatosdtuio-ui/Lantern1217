@@ -463,3 +463,11 @@ body.yt-shell{background:#000;font-family:'Noto Sans KR',Roboto,system-ui,sans-s
 .moment-support-container .live-support-product{margin-bottom:10px}
 .moment-donate-action .moment-action-icon{color:#ffc77e}
 @media(max-width:480px){.obs-connect-heading{gap:7px}.obs-connect-heading strong{font-size:15px}.obs-connect-card{padding:12px}.obs-copy-field{gap:4px}.obs-copy-field .btn{padding:8px;font-size:10px}.obs-copy-field .field{font-size:11px}.moment-support-container .live-chat-toolbar{gap:7px}}
+
+
+/* Independent LANTERN creator achievement, visually distinct from Roblox verification. */
+.creator-milestone-badge{display:inline-flex;align-items:center;vertical-align:middle;gap:.22rem;margin-inline-start:.38em;white-space:nowrap;font-size:.65em;font-weight:800;letter-spacing:.035em;color:#1b1304;background:linear-gradient(120deg,#ffe8a3,#efb64b);border:1px solid #ffe3a1;border-radius:5px;padding:.12em .42em;line-height:1.3;text-shadow:none}
+.creator-milestone-badge span{font-size:1.1em}
+.creator-milestone-panel{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;margin:18px 0;padding:16px 18px;border:1px solid #50432a;border-radius:12px;background:#1a1710; color:#f9e1ac}
+.creator-milestone-panel p{margin:6px 0;color:var(--text)}
+.creator-milestone-panel small{color:var(--muted);font-size:.8rem}

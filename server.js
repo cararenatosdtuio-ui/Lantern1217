@@ -24,6 +24,8 @@ const maxUploadBytes = Math.min(cloudEnabled?50*1024*1024:Infinity,Math.max(10_0
 const maxVideoDurationSeconds = 1800;
 const VIDEO_LIMITS = Object.freeze({normal:1800,short:300,music:43200});
 const MIN_LIVE_FOLLOWERS = 100;
+const CREATOR_BADGE_THRESHOLD = 100000;
+const CREATOR_BADGE_ID = 'lantern-creator-100k';
 const ffprobeBinary = process.env.FFPROBE_PATH || ffprobeStatic?.path || 'ffprobe';
 const ROOT = __dirname;
 // Set LANTERN_DATA_DIR to a mounted persistent volume (for example /var/data/lantern).
@@ -234,6 +236,13 @@ CREATE TABLE IF NOT EXISTS live_messages (
   creator_id TEXT NOT NULL REFERENCES users(user_id),
   body TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS creator_achievement_badges (
+  user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  badge_id TEXT NOT NULL,
+  followers_at_unlock INTEGER NOT NULL CHECK(followers_at_unlock >= 100000),
+  unlocked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(user_id,badge_id)
 );
 CREATE TABLE IF NOT EXISTS creator_spawn_effect_unlocks (
   user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
@@ -473,6 +482,17 @@ function hasPlus(id) {
   const row=db.prepare('SELECT subscribed,checked_at FROM roblox_plus_status WHERE user_id=?').get(String(id));
   return Boolean(row && row.subscribed===1 && row.checked_at > Date.now()-60*60*1000);
 }
+function creatorBadge(userId) {
+  const row = db.prepare('SELECT unlocked_at FROM creator_achievement_badges WHERE user_id=? AND badge_id=?').get(String(userId), CREATOR_BADGE_ID);
+  return row ? {id:CREATOR_BADGE_ID, label:'LANTERN 100K', threshold:CREATOR_BADGE_THRESHOLD, source:'roblox', unlockedAt:row.unlocked_at} : null;
+}
+async function syncCreatorBadge(userId,count) {
+  if (!Number.isSafeInteger(count) || count < CREATOR_BADGE_THRESHOLD || !db.prepare('SELECT 1 FROM users WHERE user_id=?').get(String(userId))) return;
+  const result=db.prepare('INSERT OR IGNORE INTO creator_achievement_badges(user_id,badge_id,followers_at_unlock) VALUES(?,?,?)').run(String(userId),CREATOR_BADGE_ID,count);
+  if(result.changes && cloudEnabled) {
+    try { await persistCloud(); } catch(err) { console.error('Creator badge save:',err.message); }
+  }
+}
 function safeUser(row) {
   return row ? {
     userId: row.user_id,
@@ -480,7 +500,7 @@ function safeUser(row) {
     displayName: row.display_name,
     profileUrl: row.profile_url,
     avatarUrl: row.avatar_url || null,
-    isPlus: hasPlus(row.user_id)
+    isPlus: hasPlus(row.user_id), creatorBadge: creatorBadge(row.user_id)
   } : null;
 }
 function isConfigured() { return Boolean(String(process.env.ROBLOX_CLIENT_ID || '').trim()); }
@@ -516,7 +536,8 @@ app.get('/api/health', (req, res) => res.json({
   ok: true, service: 'lantern-roblox-live', time: new Date().toISOString(),
   storage: { persistentPathConfigured: HAS_CONFIGURED_PERSISTENT_STORAGE, dataDirectory: DATA_DIR }
 }));
-app.get('/api/bootstrap', (req, res) => {
+app.get('/api/bootstrap', async (req, res) => {
+  if(req.session.userId) void refreshCreatorBadge(req.session.userId);
   res.json({
     user: safeUser(req.session.userId ? db.prepare('SELECT * FROM users WHERE user_id = ?').get(req.session.userId) : null),
     csrfToken: ensureCsrf(req),
@@ -663,6 +684,8 @@ app.post('/auth/logout', requireAuth, requireCsrf, (req, res) => {
 });
 
 const followerCache = new Map();
+const badgeRefreshes = new Map();
+const badgeAttemptAt = new Map();
 async function getFollowerCount(userId, { forceRefresh = false } = {}) {
   const cached = followerCache.get(String(userId));
   if (!forceRefresh && cached && Date.now() - cached.at < 60_000) return cached.count;
@@ -671,12 +694,34 @@ async function getFollowerCount(userId, { forceRefresh = false } = {}) {
     if (!response.ok) return forceRefresh ? null : (cached && Date.now() - cached.at < 5 * 60_000 ? cached.count : null);
     const json = await response.json();
     const count = Number(json.count);
-    if (!Number.isFinite(count)) return null;
+    if (!Number.isSafeInteger(count) || count < 0) return null;
     followerCache.set(String(userId), { count, at: Date.now() });
+    await syncCreatorBadge(userId,count);
     return count;
   } catch { return forceRefresh ? null : (cached && Date.now() - cached.at < 5 * 60_000 ? cached.count : null); }
 }
 
+async function refreshCreatorBadge(userId) {
+  const id=String(userId);
+  if (creatorBadge(id)) return;
+  if (badgeRefreshes.has(id)) return badgeRefreshes.get(id);
+  if(Date.now()-(badgeAttemptAt.get(id)||0)<60000)return;
+  badgeAttemptAt.set(id,Date.now());
+  if(badgeAttemptAt.size>10000)badgeAttemptAt.delete(badgeAttemptAt.keys().next().value);
+  const job=(async()=>{try{const count=await getFollowerCount(id); if(count!==null)await syncCreatorBadge(id,count);}catch(err){console.error('Badge check:',err.message);}finally{badgeRefreshes.delete(id);}})();
+  badgeRefreshes.set(id,job);return job;
+}
+async function refreshCreatorBadges(rows, field) {
+  await Promise.all([...new Set(rows.map(row=>String(row[field])))].map(refreshCreatorBadge));
+}
+app.get('/api/roblox/creator-badge/:id', async (req,res)=>{
+  const id=String(req.params.id);
+  if(!/^\d{1,20}$/.test(id))return res.status(400).json({error:'Invalid Roblox User ID'});
+  res.setHeader('Cache-Control','public, max-age=30');
+  if(db.prepare('SELECT 1 FROM users WHERE user_id=?').get(id))await refreshCreatorBadge(id);
+  const badge=creatorBadge(id);
+  res.json({userId:id,eligible:!!badge,badge,threshold:CREATOR_BADGE_THRESHOLD,source:'roblox',official:false});
+});
 app.get('/api/me/live-eligibility', requireAuth, async (req, res) => {
   const followersCount = await getFollowerCount(req.session.userId);
   if (followersCount === null) {
@@ -691,11 +736,10 @@ app.get('/api/creators', async (req, res) => {
   const rows = q
     ? db.prepare(`SELECT u.*, (SELECT COUNT(*) FROM creator_follows f WHERE f.creator_id=u.user_id) AS lantern_followers_count FROM users u WHERE u.username LIKE ? OR u.display_name LIKE ? ORDER BY u.updated_at DESC LIMIT ?`).all(`%${q}%`, `%${q}%`, limit)
     : db.prepare(`SELECT u.*, (SELECT COUNT(*) FROM creator_follows f WHERE f.creator_id=u.user_id) AS lantern_followers_count FROM users u ORDER BY u.updated_at DESC LIMIT ?`).all(limit);
-  const items = await Promise.all(rows.map(async row => ({
-    ...safeUser(row),
-    followersCount: await getFollowerCount(row.user_id),
-    isFollowing: false
-  })));
+  const items = await Promise.all(rows.map(async row => {
+    const followersCount=await getFollowerCount(row.user_id);
+    return {...safeUser(row), followersCount, isFollowing:false};
+  }));
   res.json({ items });
 });
 
@@ -711,8 +755,9 @@ app.get('/api/creators/:id', async (req, res) => {
   const lives = db.prepare(`SELECT id, title, description, created_at FROM lives WHERE creator_id = ? AND status IN ('starting','live') ORDER BY created_at DESC LIMIT 5`).all(user.user_id);
   const announcements = db.prepare(`SELECT id, title, body, created_at FROM channel_announcements WHERE creator_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.user_id);
   const isFollowing = false;
+  const followersCount=await getFollowerCount(user.user_id);
   const rewards = spawnEffectState(user.user_id);
-  res.json({ creator: { ...safeUser(user), followersCount: await getFollowerCount(user.user_id), isFollowing }, videos, lives, announcements,
+  res.json({ creator: { ...safeUser(user), followersCount, isFollowing }, videos, lives, announcements,
     spawnEffects: { developer: rewards.developer, unlockedCount: rewards.unlockedCount, selectedEffect: rewards.selectedEffect } });
 });
 
@@ -791,7 +836,7 @@ app.get('/api/me/videos',requireAuth,(req,res)=>{
   const items=db.prepare('SELECT id,title,status,age_restriction AS ageRestriction,video_kind AS videoKind,duration_seconds AS durationSeconds,size_bytes AS sizeBytes,created_at AS createdAt FROM videos WHERE creator_id=? ORDER BY created_at DESC LIMIT 100').all(req.session.userId);
   res.json({items});
 });
-app.get('/api/videos', (req, res) => {
+app.get('/api/videos', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 24));
   const viewerId = req.session.userId || '';
@@ -803,11 +848,12 @@ app.get('/api/videos', (req, res) => {
       (SELECT 1 FROM creator_follows f WHERE f.creator_id=v.creator_id AND f.follower_id=?) AS creator_followed
     FROM videos v JOIN users u ON u.user_id=v.creator_id
     WHERE v.status='approved' AND v.age_restriction=0 ORDER BY v.created_at DESC LIMIT ?`).all(viewerId, viewerId, limit);
+  await refreshCreatorBadges(rows,'creator_id');
   res.json({ items: rows.map(v => ({
     id: v.id, title: v.title, description: v.description, mimeType: v.mime_type, source: v.source, videoKind:v.video_kind, durationSeconds:v.duration_seconds,
     createdAt: v.created_at, mediaUrl: `/media/${encodeURIComponent(v.id)}`,
     likes: v.likes_count, comments: v.comments_count, liked: Boolean(v.viewer_liked), isFollowingCreator: false,
-    creator: { userId: v.creator_id, username: v.username, displayName: v.display_name, avatarUrl: v.avatar_url }
+    creator: { userId: v.creator_id, username: v.username, displayName: v.display_name, avatarUrl: v.avatar_url, creatorBadge: creatorBadge(v.creator_id) }
   })) });
 });
 
@@ -841,7 +887,7 @@ const upload = multer({
       cb(null, `${makeId(16)}${ext}`);
     }
   }),
-  limits: { fileSize: maxUploadBytes, files: 1, fields: 8 },
+  limits: { fileSize: maxUploadBytes, files: 1, fields: 10 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
     const allowedMime = ['video/mp4', 'video/x-m4v', 'video/webm', 'video/quicktime', 'video/x-matroska', 'video/matroska', 'video/x-flv', 'video/mp2t', 'video/x-msvideo', 'application/octet-stream', 'application/x-matroska'];
@@ -912,14 +958,14 @@ function runFfmpegTranscode(inputPath, outputPath) {
 
 function insertVideoRecord(v){
   return db.prepare(`INSERT INTO videos(id,creator_id,title,description,file_name,mime_type,size_bytes,source,original_name,status,age_restriction,video_kind,duration_seconds)
-    VALUES($id,$creator_id,$title,$description,$file_name,$mime_type,$size_bytes,$source,$original_name,'pending',$age_restriction,$video_kind,$duration_seconds)`).run(v);
+    VALUES($id,$creator_id,$title,$description,$file_name,$mime_type,$size_bytes,$source,$original_name,$status,$age_restriction,$video_kind,$duration_seconds)`).run(v);
 }
 function checkVideoSchema(){
   const id='diagnostic-'+crypto.randomUUID();
   db.exec('SAVEPOINT video_schema_test');
   try{
     db.prepare('INSERT INTO users(user_id,username,display_name,profile_url) VALUES (?,?,?,?)').run(id,'diagnostic','diagnostic','https://www.roblox.com/');
-    insertVideoRecord({id,creator_id:id,title:'diagnostic',description:'',file_name:id+'.mp4',mime_type:'video/mp4',size_bytes:1024,source:'other',original_name:'test.mp4',age_restriction:0,video_kind:'normal',duration_seconds:1});
+    insertVideoRecord({id,creator_id:id,title:'diagnostic',description:'',file_name:id+'.mp4',mime_type:'video/mp4',size_bytes:1024,source:'other',original_name:'test.mp4',status:'approved',age_restriction:0,video_kind:'normal',duration_seconds:1});
     console.log('Video database insert self-test passed');
   }finally{db.exec('ROLLBACK TO video_schema_test; RELEASE video_schema_test');}
 }
@@ -946,6 +992,12 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     return res.status(400).json({ error: '영상 제목을 입력하세요.' });
   }
 
+  const processingStarted=Date.now();
+  const ageRestriction = String(req.body.age_restriction) === '19' ? 19 : 0;
+  if(req.body.content_declaration!=='yes'){
+    fs.unlink(req.file.path,()=>{});
+    return res.status(400).json({error:'게시 권리 및 시청 연령 확인에 동의해야 합니다.'});
+  }
   const videoKind = String(req.body.video_kind || 'normal');
   if (!Object.hasOwn(VIDEO_LIMITS,videoKind)) {
     fs.unlink(req.file.path,()=>{});
@@ -991,8 +1043,9 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
 
   const id = makeId(12);
-  // All new uploads are held until a real content review is completed.
-  const ageRestriction = String(req.body.age_restriction) === '19' ? 19 : 0;
+  // Publish all-age uploads on verified storage commit; restricted uploads remain private.
+  // Technical metadata validation is not an automated content-safety review.
+  const status=ageRestriction===19?'pending':'approved';
   const storedPath = path.join(UPLOAD_DIR, path.basename(finalFile.filename));
   try {
     const fd = fs.openSync(storedPath, 'r');
@@ -1002,7 +1055,7 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     if(cloudEnabled){
       if(stored.size>maxUploadBytes)throw new Error('File exceeds free storage limit');
       const target=await cloud('upload',{name:finalFile.filename});
-      const mime=mimeByExtension[extension]||finalFile.mimetype||'video/mp4';
+      const mime=finalFile.mimetype||mimeByExtension[extension]||'video/mp4';
       const signedUrl=new URL(target.url);
       if(signedUrl.protocol!=='https:' || signedUrl.hostname!==new URL(cloudUrl).hostname)throw new Error('Invalid storage endpoint');
       const uploadResponse=await fetch(signedUrl,{method:'PUT',headers:{'Content-Type':mime,'Cache-Control':'max-age=0','x-upsert':'false'},body:fs.readFileSync(storedPath),signal:AbortSignal.timeout(180000)});
@@ -1016,7 +1069,7 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
       await verification.body?.cancel();
       if(length!==stored.size)throw new Error('Remote object size mismatch');
     }
-    insertVideoRecord({id,creator_id:String(req.session.userId),title,description,file_name:finalFile.filename,mime_type:mimeByExtension[extension]||finalFile.mimetype||'video/mp4',size_bytes:Number(stored.size),source,original_name:originalName,age_restriction:ageRestriction,video_kind:videoKind,duration_seconds:Number(durationSeconds)});
+    insertVideoRecord({id,creator_id:String(req.session.userId),title,description,file_name:finalFile.filename,mime_type:mimeByExtension[extension]||finalFile.mimetype||'video/mp4',size_bytes:Number(stored.size),source,original_name:originalName,status,age_restriction:ageRestriction,video_kind:videoKind,duration_seconds:Number(durationSeconds)});
     await persistCloud();
   } catch (error) {
     try{db.prepare('DELETE FROM videos WHERE id=?').run(id);}catch(cleanup){console.error('Video row cleanup failed:',cleanup.message);}
@@ -1027,7 +1080,8 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
     return res.status(sqlError?500:507).json({error:sqlError?'영상 데이터베이스 등록에 실패했습니다. (VIDEO_DB_WRITE)':'영상 파일 저장에 실패했습니다. (VIDEO_STORAGE_WRITE)'});
   }
   if(cloudEnabled)fs.unlink(storedPath,()=>{});
-  res.status(201).json({ ok: true, id, status: 'pending', source, ageRestriction, message: '업로드 완료 · 콘텐츠 검토 대기 중입니다.' });
+  const processingMs=Date.now()-processingStarted;
+  res.status(201).json({ok:true,id,status,source,ageRestriction,processingMs,message:status==='approved'?'업로드 완료 · 동영상이 공개되었습니다.':'업로드 완료 · 19세 제한으로 비공개입니다.'});
 });
 
 // Owners may increase a restriction; they cannot remove a review-imposed restriction.
@@ -1037,7 +1091,7 @@ app.patch('/api/videos/:id/age-restriction', requireAuth, requireCsrf, (req,res)
   if (!result.changes) return res.sendStatus(404);
   res.json({ok:true, ageRestriction:19});
 });
-app.get('/api/videos/:id/comments', (req, res) => {
+app.get('/api/videos/:id/comments', async (req, res) => {
   const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
   const items = db.prepare(`SELECT c.id, c.body, c.created_at, u.user_id, u.username, u.display_name, u.avatar_url,
@@ -1045,7 +1099,8 @@ app.get('/api/videos/:id/comments', (req, res) => {
       (SELECT COUNT(*) FROM comment_reactions r WHERE r.comment_id=c.id AND r.reaction='dislike') AS dislikes_count,
       (SELECT r.reaction FROM comment_reactions r WHERE r.comment_id=c.id AND r.user_id=? LIMIT 1) AS my_reaction
     FROM comments c JOIN users u ON u.user_id=c.creator_id WHERE c.video_id=? ORDER BY c.created_at ASC LIMIT 100`).all(req.session.userId || '', req.params.id);
-  res.json({ items: items.map(c => ({ ...c, likes: Number(c.likes_count), dislikes: Number(c.dislikes_count), myReaction: c.my_reaction || null })) });
+  await refreshCreatorBadges(items,'user_id');
+  res.json({ items: items.map(c => ({ ...c, creatorBadge:creatorBadge(c.user_id), likes: Number(c.likes_count), dislikes: Number(c.dislikes_count), myReaction: c.my_reaction || null })) });
 });
 
 app.post('/api/videos/:id/comments', requireAuth, requireCsrf, (req, res) => {
@@ -1084,7 +1139,7 @@ app.post('/api/videos/:id/like', requireAuth, requireCsrf, (req, res) => {
   res.json({ liked: !existing, likes: count });
 });
 
-app.get('/api/live', (req, res) => {
+app.get('/api/live', async (req, res) => {
   expireStaleSiteLives();
   db.prepare("DELETE FROM live_viewers WHERE last_seen_at < datetime('now','-45 seconds')").run();
   db.prepare("DELETE FROM live_signals WHERE created_at < datetime('now','-10 minutes')").run();
@@ -1094,10 +1149,11 @@ app.get('/api/live', (req, res) => {
       (SELECT 1 FROM creator_follows f WHERE f.creator_id=l.creator_id AND f.follower_id=?) AS creator_followed
     FROM lives l JOIN users u ON u.user_id=l.creator_id
     WHERE l.transport='webrtc' AND l.status='live' ORDER BY l.created_at DESC LIMIT 40`).all(req.session.userId || '');
+  await refreshCreatorBadges(rows,'creator_id');
   res.json({ items: rows.map(l => ({
     id: l.id, title: l.title, description: l.description, status: l.status, transport: l.transport, spawnEffect: publicSpawnEffect(l.spawn_effect_id),
     viewerCount: Number(l.viewer_count || 0), createdAt: l.created_at,
-    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: false }
+    creator: { userId: l.creator_id, username: l.username, displayName: l.display_name, avatarUrl: l.avatar_url, isFollowing: false, creatorBadge: creatorBadge(l.creator_id) }
   })) });
 });
 
@@ -1449,13 +1505,14 @@ app.get('/api/live/:id/events', (req, res) => {
   });
 });
 
-app.get('/api/live/:id/messages', (req, res) => {
+app.get('/api/live/:id/messages', async (req, res) => {
   const live = db.prepare("SELECT id FROM lives WHERE id=? AND status IN ('starting','live')").get(req.params.id);
   if (!live) return res.status(404).json({ error: '방송을 찾을 수 없습니다.' });
   const items = db.prepare(`SELECT m.id, m.body, m.created_at, u.user_id, u.username, u.display_name, u.avatar_url
     FROM live_messages m JOIN users u ON u.user_id=m.creator_id
     WHERE m.live_id=? ORDER BY m.created_at DESC LIMIT 60`).all(req.params.id).reverse();
-  res.json({ items });
+  await refreshCreatorBadges(items,'user_id');
+  res.json({ items:items.map(m=>({...m,creatorBadge:creatorBadge(m.user_id)})) });
 });
 
 const chatLimiter = rateLimit({ windowMs: 10_000, limit: 6, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -1468,7 +1525,8 @@ app.post('/api/live/:id/messages', requireAuth, requireCsrf, chatLimiter, (req, 
   db.prepare('INSERT INTO live_messages (id, live_id, creator_id, body) VALUES (?, ?, ?, ?)').run(id, req.params.id, req.session.userId, body);
   const row = db.prepare(`SELECT m.id, m.body, m.created_at, u.user_id, u.username, u.display_name, u.avatar_url
     FROM live_messages m JOIN users u ON u.user_id=m.creator_id WHERE m.id=?`).get(id);
-  const message = { id: row.id, body: row.body, created_at: row.created_at, user_id: row.user_id, username: row.username, display_name: row.display_name, avatar_url: row.avatar_url };
+  const message = { id: row.id, body: row.body, created_at: row.created_at, user_id: row.user_id, username: row.username, display_name: row.display_name, avatar_url: row.avatar_url, creatorBadge:creatorBadge(row.user_id) };
+  void refreshCreatorBadge(row.user_id);
   broadcastLiveChat(req.params.id, message);
   res.status(201).json({ ok: true, id, message });
 });
@@ -1535,6 +1593,21 @@ app.post('/api/roblox/plus-status', (req,res)=>{
   db.prepare('INSERT INTO roblox_plus_status(user_id,subscribed,checked_at) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET subscribed=excluded.subscribed,checked_at=excluded.checked_at').run(id,req.body.subscribed?1:0,Date.now());
   res.json({ok:true});
 });
+app.get('/api/admin/video-reports', requireAuth, (req,res)=>{
+  if(!isAdmin(req.session.userId))return res.sendStatus(403);
+  const items=db.prepare(`SELECT r.id,r.target_id AS videoId,r.reason,r.details,r.created_at AS createdAt,v.title,v.status
+    FROM reports r JOIN videos v ON v.id=r.target_id WHERE r.target_type='video' AND r.status='open' ORDER BY r.created_at DESC LIMIT 100`).all();
+  res.json({items});
+});
+app.post('/api/admin/video-reports/:id/:action', requireAuth, requireCsrf, (req,res)=>{
+  if(!isAdmin(req.session.userId))return res.sendStatus(403);
+  const report=db.prepare("SELECT target_id FROM reports WHERE id=? AND target_type='video' AND status='open'").get(req.params.id);
+  if(!report)return res.sendStatus(404);
+  if(req.params.action==='hide')db.prepare("UPDATE videos SET status='rejected' WHERE id=?").run(report.target_id);
+  else if(req.params.action!=='dismiss')return res.status(400).json({error:'Invalid action'});
+  db.prepare("UPDATE reports SET status='closed' WHERE id=?").run(req.params.id);
+  res.json({ok:true});
+});
 app.get('/api/admin/pending', requireAuth, (req, res) => {
   if (!isAdmin(req.session.userId)) return res.sendStatus(403);
   const items = db.prepare(`SELECT v.id, v.title, v.description, v.created_at, v.size_bytes, v.source, v.original_name, v.age_restriction, v.video_kind, v.duration_seconds, u.user_id, u.username
@@ -1578,3 +1651,4 @@ async function startServer(){
 startServer().catch(err=>{console.error('Startup failed:',err.code||err.message);process.exit(1);});
 
 })().catch(err=>{console.error('LANTERN initialization failed:',err.message);process.exit(1);});
+
