@@ -31,7 +31,7 @@
     const root = document.querySelector('#modalContent');
     if (!root || typeof showModal !== 'function') return;
     showModal(`
-      <h2>라이브 후원 설정</h2><p class="modal-sub">후원 게임 패스를 연결하면 시청자가 라이브 채팅 아래의 후원 버튼으로 구매 화면을 열 수 있습니다.</p>
+      <h2>후원 게임 패스 설정</h2><p class="modal-sub">후원 게임 패스를 연결하면 시청자가 라이브 채팅과 Moments 댓글 아래의 후원 버튼으로 구매 화면을 열 수 있습니다.</p>
       <form id="creatorSettingsForm">
         <label class="form-label">배너 제목</label><input class="field" name="bannerTitle" maxlength="60" placeholder="예: 공식 크리에이터 · 매일 영상 업로드">
         <label class="form-label">배너 소개</label><textarea class="field" name="bannerDescription" maxlength="160" rows="3" placeholder="배너에 표시할 짧은 소개"></textarea>
