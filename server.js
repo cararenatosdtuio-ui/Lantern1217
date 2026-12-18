@@ -1227,7 +1227,7 @@ function expireStaleSiteLive(liveId) {
 function expireStaleSiteLives() {
   const expired = db.prepare("SELECT id FROM lives WHERE transport='webrtc' AND status='live' AND last_heartbeat_at < datetime('now','-45 seconds')").all();
   for (const row of expired) expireStaleSiteLive(row.id);
-  db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE transport='webrtc' AND status='starting' AND created_at < datetime('now','-5 minutes')").run();
+  db.prepare("UPDATE lives SET status='ended', ended_at=datetime('now') WHERE transport='webrtc' AND status='starting' AND COALESCE(last_heartbeat_at,created_at) < datetime('now','-20 minutes')").run();
 }
 async function getIceServers({ preferLocal = false } = {}) {
   const servers = [{ urls: process.env.STUN_URL || 'stun:stun.l.google.com:19302' }];
@@ -1306,9 +1306,10 @@ app.post('/api/internal/turn/register', (req, res) => {
  * browser, then via the existing WebRTC fan-out. Only ephemeral SDP and
  * hashed, session-scoped bearer tokens live on this host. */
 const obsRooms = new Map();
-const OBS_KEY_TTL = 5 * 60_000;
+const OBS_KEY_TTL = 15 * 60_000;
+const OBS_STUDIO_IDLE = 90_000;
 const OBS_MAX_ROOMS = 100;
-const obsApiLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false });
+const obsApiLimiter = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false });
 const obsOwner = (req) => db.prepare("SELECT id,creator_id,status FROM lives WHERE id=? AND creator_id=? AND transport='webrtc' AND status IN ('starting','live')").get(req.params.id,req.session.userId);
 const obsRoomForOwner = (req) => {
   const room=obsRooms.get(req.params.id);
@@ -1321,35 +1322,71 @@ const obsBearerValid = (req,room) => {
   const expected=Buffer.from(room.tokenHash,'hex');
   return provided.length===expected.length && crypto.timingSafeEqual(provided,expected);
 };
+function obsSnapshot(room){
+  return {state:room.state,sessionId:room.sessionId,offer:room.state==='offered'?room.offer:null,candidates:room.candidates.slice(),reason:room.reason};
+}
+function emitObsState(room){
+  if(!room)return;
+  const frame='data: '+JSON.stringify(obsSnapshot(room))+'\n\n';
+  for(const client of room.subscribers||[]){
+    if(client.destroyed||client.writableEnded)room.subscribers.delete(client);
+    else try{client.write(frame);}catch{room.subscribers.delete(client);}
+  }
+}
+function iceLinkHeader(servers,includeCredentials=true){
+  const links=[];
+  for(const server of servers||[]){
+    for(const url of (Array.isArray(server.urls)?server.urls:[server.urls])){
+      if(typeof url!=='string'||!/^stuns?:|^turns?:/i.test(url)||/[<>\r\n]/.test(url))continue;
+      if(/^turns?:/i.test(url)){
+        if(!includeCredentials||!server.username||!server.credential)continue;
+        links.push('<'+url+'>; rel="ice-server"; username='+JSON.stringify(server.username)+'; credential='+JSON.stringify(server.credential)+'; credential-type="password"');
+      }else links.push('<'+url+'>; rel="ice-server"');
+    }
+  }
+  return links.join(', ');
+}
 function finishObsWait(room,result){
   if(room && room.resolve){const resolve=room.resolve;room.resolve=null;resolve(result);}
 }
 function removeObsRoom(id,reason='cancelled'){
   const room=obsRooms.get(id);if(!room)return;
   room.state='ended';room.reason=reason;finishObsWait(room,{error:reason});
+  emitObsState(room);
+  for(const client of room.subscribers||[]){try{client.end();}catch{}}
   obsRooms.delete(id);
 }
 function cleanObsRooms(){
   const now=Date.now();
   for(const [id,room] of obsRooms){
-    if(now-room.lastPoll>25_000 || (room.state==='waiting' && now>room.expiresAt))removeObsRoom(id,'OBS 연결 시간이 만료되었습니다.');
+    if((!room.subscribers?.size && now-room.lastPoll>OBS_STUDIO_IDLE) || (room.state==='waiting' && now>room.expiresAt))removeObsRoom(id,'OBS 연결 시간이 만료되었습니다.');
   }
 }
 const obsSweep=setInterval(cleanObsRooms,10_000);obsSweep.unref();
 app.post('/api/live/:id/obs/prepare', requireAuth, requireCsrf, obsApiLimiter, async (req,res)=>{
   cleanObsRooms();
   const live=obsOwner(req);
-  if(!live || live.status!=='starting')return res.status(409).json({error:'방송 시작 대기 상태에서 OBS를 연결하세요.'});
+  if(!live)return res.status(404).json({error:'방송 방이 만료되었습니다. 스튜디오를 닫고 새 방송 방을 생성하세요.'});
+  if(live.status==='live' && req.body?.replaceLive!==true)return res.status(409).json({error:'기존 방송에 다시 연결하려면 방송 연결 초기화를 선택하세요.'});
+  if(live.status==='live'){
+    // The signed-in owner explicitly requested replacing an existing broadcast.
+    db.prepare("UPDATE lives SET status='starting',last_heartbeat_at=datetime('now') WHERE id=? AND creator_id=?").run(live.id,req.session.userId);
+    db.prepare('DELETE FROM live_signals WHERE live_id=?').run(live.id);
+    db.prepare('DELETE FROM live_viewers WHERE live_id=?').run(live.id);
+  }else{
+    db.prepare("UPDATE lives SET last_heartbeat_at=datetime('now') WHERE id=? AND creator_id=?").run(live.id,req.session.userId);
+  }
   if(obsRooms.size>=OBS_MAX_ROOMS && !obsRooms.has(live.id))return res.status(503).json({error:'OBS 연결 대기 인원이 많습니다. 잠시 후 시도하세요.'});
   removeObsRoom(live.id);
   const token=crypto.randomBytes(32).toString('hex');
-  const room={owner:String(req.session.userId),browserSession:req.sessionID,tokenHash:sha256(token),expiresAt:Date.now()+OBS_KEY_TTL,lastPoll:Date.now(),state:'waiting',sessionId:null,offer:null,answer:null,candidates:[],etag:null,resolve:null,reason:null};
+  const room={owner:String(req.session.userId),browserSession:req.sessionID,tokenHash:sha256(token),preparationId:makeId(12),expiresAt:Date.now()+OBS_KEY_TTL,lastPoll:Date.now(),state:'waiting',sessionId:null,offer:null,answer:null,candidates:[],etag:null,resolve:null,reason:null,subscribers:new Set(),iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
   obsRooms.set(live.id,room);
-  try {
-    const iceServers=await getIceServers({preferLocal:true});
-    res.set('Cache-Control','no-store');
-    res.json({serverUrl:publicOrigin(req)+'/api/whip/'+encodeURIComponent(live.id),bearerToken:token,expiresAt:room.expiresAt,iceServers,turnAvailable:hasTurnServer(iceServers)});
-  } catch(error){removeObsRoom(live.id);res.status(503).json({error:'OBS 네트워크 설정을 준비하지 못했습니다.'});}
+  try{room.iceServers=await getIceServers({preferLocal:true});}
+  catch(error){console.warn('OBS ICE configuration unavailable; using default STUN.');}
+  // A missing relay is not a reason to suppress the OBS server URL or token.
+  res.set('Cache-Control','no-store');
+  console.log('OBS connection info issued (WHIP)');
+  res.json({serverUrl:publicOrigin(req)+'/api/whip/'+encodeURIComponent(live.id),bearerToken:token,preparationId:room.preparationId,expiresAt:room.expiresAt,iceServers:room.iceServers,turnAvailable:hasTurnServer(room.iceServers)});
 });
 app.get('/api/live/:id/obs/poll', requireAuth, (req,res)=>{
   res.set('Cache-Control','no-store');
@@ -1357,23 +1394,42 @@ app.get('/api/live/:id/obs/poll', requireAuth, (req,res)=>{
   if(!room || !obsOwner(req))return res.status(404).json({error:'OBS 연결 준비가 만료되었거나 방송이 종료되었습니다.'});
   room.lastPoll=Date.now();
   if(room.state==='waiting' && Date.now()>room.expiresAt){removeObsRoom(req.params.id);return res.status(410).json({error:'OBS 스트림 토큰이 만료되었습니다.'});}
-  res.json({state:room.state,sessionId:room.sessionId,offer:room.state==='offered'?room.offer:null,candidates:room.candidates.slice(),reason:room.reason});
+  res.json(obsSnapshot(room));
+});
+app.get('/api/live/:id/obs/events',requireAuth,(req,res)=>{
+  const room=obsRoomForOwner(req);
+  if(!room||!obsOwner(req))return res.status(404).json({error:'OBS 방송 방을 찾을 수 없습니다.'});
+  res.set('Content-Type','text/event-stream').set('Cache-Control','no-cache, no-transform').set('X-Accel-Buffering','no').set('Connection','keep-alive');
+  res.flushHeaders?.();room.subscribers.add(res);room.lastPoll=Date.now();
+  res.write('data: '+JSON.stringify(obsSnapshot(room))+'\n\n');
+  const ping=setInterval(()=>{if(res.destroyed||res.writableEnded){clearInterval(ping);return;}room.lastPoll=Date.now();try{res.write(': keepalive\n\n');}catch{clearInterval(ping);}},10000);
+  res.once('close',()=>{clearInterval(ping);room.subscribers.delete(res);});
 });
 app.post('/api/live/:id/obs/answer', requireAuth, requireCsrf, (req,res)=>{
   const room=obsRoomForOwner(req);
   if(!room || !obsOwner(req) || room.state!=='offered' || room.sessionId!==req.body.sessionId)return res.status(409).json({error:'OBS 제안이 만료되었습니다. OBS에서 방송을 다시 시작하세요.'});
   const sdp=req.body.sdp;
   if(typeof sdp!=='string' || sdp.length>131072 || !/^v=0\r?\n/.test(sdp)||!sdp.includes('m=video') || !sdp.includes('a=fingerprint:'))return res.status(400).json({error:'유효하지 않은 WebRTC 응답입니다.'});
-  room.state='answered';room.answer=sdp;finishObsWait(room,{sdp});res.json({ok:true});
+  room.state='answered';room.answer=sdp;finishObsWait(room,{sdp});emitObsState(room);res.json({ok:true});
 });
 app.post('/api/live/:id/obs/cancel', requireAuth, requireCsrf, (req,res)=>{
-  const room=obsRoomForOwner(req);if(room)removeObsRoom(req.params.id);res.json({ok:true});
+  const room=obsRoomForOwner(req);if(room&&req.body?.preparationId===room.preparationId)removeObsRoom(req.params.id);res.json({ok:true});
 });
-app.options('/api/whip/:id', (req,res)=>res.set('Allow','OPTIONS, POST').set('Accept-Post','application/sdp').sendStatus(204));
+app.get('/api/obs/status',async(req,res)=>{
+  let relay=false;try{relay=hasTurnServer(await getIceServers());}catch{}
+  res.set('Cache-Control','no-store').json({ok:true,protocol:'WHIP',automaticConnectionInfo:true,tokenLifetimeSeconds:OBS_KEY_TTL/1000,relayConfigured:relay,version:'3.5'});
+});
+app.options('/api/whip/:id',(req,res)=>{
+  const room=obsRooms.get(req.params.id);
+  const authorized=!!room&&obsBearerValid(req,room);
+  const link=iceLinkHeader(room?.iceServers||[{urls:'stun:stun.l.google.com:19302'}],authorized);
+  if(link)res.set('Link',link);
+  return res.set('Cache-Control','no-store').set('Allow','OPTIONS, POST').set('Accept-Post','application/sdp').sendStatus(204);
+});
 app.post('/api/whip/:id', obsApiLimiter, express.text({type:'application/sdp',limit:'128kb'}), async (req,res)=>{
   const room=obsRooms.get(req.params.id);
   if(!room || !obsBearerValid(req,room))return res.set('WWW-Authenticate','Bearer').status(401).send('Invalid or expired stream token');
-  if(room.state!=='waiting' || Date.now()>room.expiresAt || Date.now()-room.lastPoll>8000)return res.status(409).send('Open OBS studio on LANTERN and prepare a new session');
+  if(room.state!=='waiting' || Date.now()>room.expiresAt || (!room.subscribers?.size && Date.now()-room.lastPoll>OBS_STUDIO_IDLE))return res.status(409).send('Open OBS studio on LANTERN and prepare a new session');
   if(!req.is('application/sdp'))return res.status(415).send('Expected application/sdp');
   const offer=req.body;
   if(typeof offer!=='string'||offer.length>131072||!/^v=0\r?\n/.test(offer)||!offer.includes('m=video')||!offer.includes('a=fingerprint:'))return res.status(400).send('Invalid SDP offer');
@@ -1382,14 +1438,17 @@ app.post('/api/whip/:id', obsApiLimiter, express.text({type:'application/sdp',li
   try {
     const result=await new Promise(resolve=>{
       room.resolve=resolve;
+      emitObsState(room);
       timeout=setTimeout(()=>finishObsWait(room,{error:'OBS browser bridge timed out'}),6500);
       res.once('close',()=>{if(!res.writableEnded)finishObsWait(room,{error:'OBS connection closed'});});
     });
     if(result.error||obsRooms.get(req.params.id)!==room){
-      if(obsRooms.get(req.params.id)===room){room.state='ended';room.reason=result.error||'OBS session ended';}
+      if(obsRooms.get(req.params.id)===room){room.state='ended';room.reason=result.error||'OBS session ended';emitObsState(room);}
       if(!res.destroyed)return res.status(503).send(result.error||'OBS session ended');
       return;
     }
+    const link=iceLinkHeader(room.iceServers,true);
+    if(link)res.set('Link',link);
     res.set('Cache-Control','no-store').set('Location',publicOrigin(req)+'/api/whip/'+encodeURIComponent(req.params.id)+'/'+room.sessionId).set('ETag',room.etag).set('Accept-Patch','application/trickle-ice-sdpfrag').status(201).type('application/sdp').send(result.sdp);
   } finally {if(timeout)clearTimeout(timeout);}
 });
@@ -1411,14 +1470,17 @@ app.patch('/api/whip/:id/:sessionId', obsApiLimiter, express.text({type:'applica
     else if(line.startsWith('a=candidate:')&&mid&&offerMids.includes(mid)&&line.length<2048)added.push({candidate:line.slice(2),sdpMid:mid,...(ufrag?{usernameFragment:ufrag}:{})});
   }
   if(room.candidates.length+added.length>128)return res.sendStatus(413);
-  room.candidates.push(...added);
-  res.sendStatus(204);
+  for(const candidate of added){
+    if(!room.candidates.some(c=>c.candidate===candidate.candidate&&c.sdpMid===candidate.sdpMid))room.candidates.push(candidate);
+  }
+  emitObsState(room);
+  res.set('ETag',room.etag).sendStatus(204);
 });
 app.delete('/api/whip/:id/:sessionId', obsApiLimiter, (req,res)=>{
   const room=obsRooms.get(req.params.id);
   if(!room||!obsBearerValid(req,room))return res.status(401).send('Invalid token');
   if(room.sessionId!==req.params.sessionId)return res.sendStatus(404);
-  room.state='ended';room.reason='OBS에서 방송을 중지했습니다.';finishObsWait(room,{error:room.reason});return res.status(200).send('OK');
+  room.state='ended';room.reason='OBS에서 방송을 중지했습니다.';finishObsWait(room,{error:room.reason});emitObsState(room);return res.status(200).send('OK');
 });
 
 app.post('/api/live/:id/start', requireAuth, requireCsrf, async (req, res) => {

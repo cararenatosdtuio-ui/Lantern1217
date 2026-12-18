@@ -606,7 +606,7 @@ function openSiteBroadcastStudio(live) {
     <div class="live-video-stage"><video id="siteHostPreview" class="video-player" autoplay muted playsinline></video><div id="siteHostChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div></div>
     <div id="siteHostStatus" class="live-status">방송 방이 만들어졌어요. OBS 연결 정보를 생성하세요.</div>
     <div class="stream-details"><strong>방송 정보</strong><p class="moderation-note">${esc(live.title)} · 최대 동시 시청 ${Number(live.maxViewers || state.maxLiveViewers)}명</p><p class="moderation-note">시청자 채팅은 방송 영상 위에 실시간 말풍선으로 표시됩니다.</p><p class="moderation-note">WHIP 모드는 OBS의 장면과 오디오를 수신합니다. 화면 공유 모드에서는 게임 창과 오디오 공유를 선택하세요.</p></div>
-    <section class="stream-details obs-connect-card"><div class="obs-connect-heading"><div><strong>OBS 직접 연결 · WHIP</strong><p class="moderation-note">OBS 설정 → 방송 → 서비스 WHIP을 선택하세요.</p></div><span id="obsConnectionBadge" class="obs-connection-badge">연결 안 됨</span></div><button id="prepareObsWhip" class="btn btn-primary" type="button">OBS 연결 정보 생성</button><div id="obsWhipFields" class="hidden"><label class="form-label" for="obsWhipUrl">서버 URL</label><div class="obs-copy-field"><input id="obsWhipUrl" class="field" readonly><button type="button" class="btn btn-outline" id="copyObsUrl">복사</button></div><label class="form-label" for="obsWhipToken">Bearer Token (스트림 키)</label><div class="obs-copy-field"><input id="obsWhipToken" class="field" type="password" readonly autocomplete="off"><button class="btn btn-outline" id="copyObsToken" type="button">복사</button><button class="btn btn-outline" id="showObsToken" type="button" aria-label="스트림 키 보기">보기</button></div><p id="obsWhipStatus" class="obs-whip-status" role="status">OBS에서 방송 시작을 누르세요.</p><p class="moderation-note">토큰은 공개하지 마세요. OBS의 WHIP 서비스, 서버 URL, Bearer Token을 입력한 후 5분 이내에 방송을 시작하세요. OBS에서 방송 중지를 누르면 LANTERN 방송도 종료됩니다.</p></div></section><div class="stream-details"><strong>대체 연결 · 가상 카메라 / 화면 공유</strong><p class="moderation-note">WHIP 연결이 안 되면 OBS Virtual Camera 또는 OBS 화면 공유를 사용하세요. 가상 카메라에는 오디오가 포함되지 않습니다.</p><label class="form-label">오디오 입력 (선택)</label><select class="field" id="obsAudio"><option value="off">오디오 없음</option><option value="default">기본 마이크</option></select><button type="button" class="btn btn-outline" id="refreshObsAudio">오디오 장치 검색</button></div><div class="site-live-controls"><button class="btn btn-primary" id="startObsLive">OBS 가상 카메라 방송</button><button class="btn btn-outline" id="startScreenLive">화면 공유 방송</button></div>
+    <section class="stream-details obs-connect-card"><div class="obs-connect-heading"><div><strong>OBS 직접 연결 · WHIP</strong><p class="moderation-note">OBS 설정 → 방송 → 서비스 WHIP을 선택하세요.</p></div><span id="obsConnectionBadge" class="obs-connection-badge">연결 안 됨</span></div><button id="prepareObsWhip" class="btn btn-primary" type="button">${live.status==='live'?'기존 방송 초기화 및 OBS 재연결':'OBS 연결 정보 다시 생성'}</button><p id="obsWhipStatus" class="obs-whip-status" role="status">OBS 서버 URL과 토큰을 준비합니다.</p><div id="obsWhipFields" class="hidden"><label class="form-label" for="obsWhipUrl">서버 URL</label><div class="obs-copy-field"><input id="obsWhipUrl" class="field" readonly><button type="button" class="btn btn-outline" id="copyObsUrl">복사</button></div><label class="form-label" for="obsWhipToken">Bearer Token (스트림 키)</label><div class="obs-copy-field"><input id="obsWhipToken" class="field" type="password" readonly autocomplete="off"><button class="btn btn-outline" id="copyObsToken" type="button">복사</button><button class="btn btn-outline" id="showObsToken" type="button" aria-label="스트림 키 보기">보기</button></div><p class="moderation-note">토큰은 공개하지 마세요. OBS의 WHIP 서비스, 서버 URL, Bearer Token을 입력한 후 15분 이내에 방송을 시작하세요. OBS에는 Custom 대신 WHIP 서비스를 선택하세요. OBS에서 방송 중지를 누르면 LANTERN 방송도 종료됩니다.</p></div></section><div class="stream-details"><strong>대체 연결 · 가상 카메라 / 화면 공유</strong><p class="moderation-note">WHIP 연결이 안 되면 OBS Virtual Camera 또는 OBS 화면 공유를 사용하세요. 가상 카메라에는 오디오가 포함되지 않습니다.</p><label class="form-label">오디오 입력 (선택)</label><select class="field" id="obsAudio"><option value="off">오디오 없음</option><option value="default">기본 마이크</option></select><button type="button" class="btn btn-outline" id="refreshObsAudio">오디오 장치 검색</button></div><div class="site-live-controls"><button class="btn btn-primary" id="startObsLive">OBS 가상 카메라 방송</button><button class="btn btn-outline" id="startScreenLive">화면 공유 방송</button></div>
     <div class="modal-actions"><button class="btn btn-outline" id="endSiteLive">방송 종료</button></div>
     <p class="moderation-note">채팅 오버레이는 LANTERN 시청 화면에 표시됩니다. 방송 스튜디오 탭을 닫거나 영상 입력을 종료하면 방송이 종료됩니다.</p>`);
 
@@ -622,7 +622,7 @@ function openSiteBroadcastStudio(live) {
   let closed = false;
   let started = false;
   let activating = false;
-  let obsPeer = null, obsStream = null, obsTimer = null, obsDeadline = null, obsSession = null, obsPollBusy = false, obsCandidateCursor = 0, obsConfig = null, obsGeneration = 0, obsNetworkTimer = null, obsPreparing = false, obsPollFailures = 0;
+  let obsPeer = null, obsStream = null, obsTimer = null, obsDeadline = null, obsSession = null, obsPollBusy = false, obsCandidateCursor = 0, obsConfig = null, obsGeneration = 0, obsNetworkTimer = null, obsPreparing = false, obsPollFailures = 0, obsEvents = null, obsCandidatesReady = false, obsConnecting = false;
   let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
   let turnAvailable = false;
   const maxViewers = Number(live.maxViewers || state.maxLiveViewers || 3);
@@ -741,7 +741,7 @@ function openSiteBroadcastStudio(live) {
       const screenTrack = stream.getVideoTracks()[0];
       screenTrack.addEventListener('ended', () => { if (!closed) { toast('방송 영상 입력이 중지되어 방송을 종료합니다.'); void stopServerSession(); } }, { once: true });
       const preview = $('#siteHostPreview');
-      if (preview) preview.srcObject = localStream;
+      if (preview) { preview.srcObject = localStream; void preview.play().catch(()=>{}); }
       const startedLive = await api(`/api/live/${encodeURIComponent(live.id)}/start`, { method: 'POST', body: '{}' });
       if(closed){await api('/api/live/'+encodeURIComponent(live.id)+'/end',{method:'POST',body:'{}'}).catch(()=>{});return;}
       iceServers = startedLive.iceServers || iceServers;
@@ -771,18 +771,22 @@ function openSiteBroadcastStudio(live) {
     for(const id of ['startObsLive','startScreenLive']){const el=$('#'+id);if(el)el.disabled=value;}
   }
   function stopObsBridge(notify=true) {
+    const previousPreparationId=obsConfig?.preparationId;
     obsGeneration++;
+    if(obsEvents){obsEvents.close();obsEvents=null;}obsCandidatesReady=false;obsConnecting=false;
     if(obsTimer)clearInterval(obsTimer);if(obsDeadline)clearTimeout(obsDeadline);if(obsNetworkTimer)clearTimeout(obsNetworkTimer);
     obsTimer=obsDeadline=obsNetworkTimer=null;obsSession=null;obsCandidateCursor=0;obsPollBusy=false;obsConfig=null;obsPreparing=false;obsPollFailures=0;
     if(obsPeer){obsPeer.onconnectionstatechange=null;obsPeer.close();obsPeer=null;}
     if(obsStream){obsStream.getTracks().forEach(t=>t.stop());obsStream=null;}
     const token=$('#obsWhipToken');if(token){token.value='';token.type='password';}
-    if(notify)void api(obsPath+'/cancel',{method:'POST',body:'{}'}).catch(()=>{});
+    const url=$('#obsWhipUrl');if(url)url.value='';
+    $('#obsWhipFields')?.classList.add('hidden');
+    if(notify&&previousPreparationId)void api(obsPath+'/cancel',{method:'POST',body:JSON.stringify({preparationId:previousPreparationId})}).catch(()=>{});
   }
   function obsFailed(message){
     if(closed)return;
     if(started || activating){setObsState(message,'종료 중');setStatus(message);void stopServerSession();return;}
-    stopObsBridge(true);setObsState(message,'연결 실패');disableCaptureChoices(false);
+    stopObsBridge(true);setObsState(message,'연결 실패');setStatus(message);toast(message,'error');disableCaptureChoices(false);
     const button=$('#prepareObsWhip');if(button){button.disabled=false;button.textContent='OBS 연결 정보 다시 생성';}
   }
   function gatherObsIce(pc,ms=3900){
@@ -797,7 +801,7 @@ function openSiteBroadcastStudio(live) {
   }
   async function acceptObsOffer(data,generation) {
     obsSession=data.sessionId;obsCandidateCursor=0;
-    const config=obsConfig;const pc=new RTCPeerConnection({iceServers:config?.iceServers||[],iceCandidatePoolSize:0});
+    const config=obsConfig;const pc=new RTCPeerConnection({iceServers:config?.iceServers||[],iceCandidatePoolSize:0,bundlePolicy:'max-bundle'});
     obsPeer=pc;obsStream=new MediaStream();
     const current=()=>!closed&&generation===obsGeneration&&obsPeer===pc;
     const activateIfReady=async()=>{
@@ -820,11 +824,23 @@ function openSiteBroadcastStudio(live) {
     disableCaptureChoices(true);const prep=$('#prepareObsWhip');if(prep)prep.disabled=true;
     setObsState('OBS 연결 요청을 처리하는 중…','연결 중');
     await pc.setRemoteDescription({type:'offer',sdp:data.offer});
+    obsCandidatesReady=true;
     const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await gatherObsIce(pc);
     if(!current())return;
     await api(obsPath+'/answer',{method:'POST',body:JSON.stringify({sessionId:obsSession,sdp:pc.localDescription.sdp})});
     if(!current())return;
-    obsDeadline=setTimeout(()=>{if(!started)obsFailed('OBS 영상이 도착하지 않았습니다. OBS 설정과 네트워크를 확인하세요.');},20000);
+    obsDeadline=setTimeout(()=>{if(!started)obsFailed('OBS 영상이 도착하지 않았습니다. OBS 설정과 네트워크를 확인하세요.');},30000);
+  }
+  async function handleObsData(data,generation){
+    if(closed||generation!==obsGeneration)return;
+    if(data.state==='ended'){obsFailed(data.reason||'OBS 방송이 종료되었습니다.');return;}
+    if(data.state==='offered'&&data.offer&&!obsSession&&!obsConnecting){
+      obsConnecting=true;try{await acceptObsOffer(data,generation);}finally{obsConnecting=false;}
+    }
+    if(generation!==obsGeneration||closed)return;
+    if(obsPeer&&obsCandidatesReady&&obsSession===data.sessionId){
+      const candidates=data.candidates||[];while(obsCandidateCursor<candidates.length){const candidate=candidates[obsCandidateCursor++];try{await obsPeer.addIceCandidate(candidate);}catch{}}
+    }
   }
   async function pollObs(generation){
     if(obsPollBusy||closed||generation!==obsGeneration)return;
@@ -832,21 +848,11 @@ function openSiteBroadcastStudio(live) {
     try {
       const data=await api(obsPath+'/poll',{cache:'no-store'});
       obsPollFailures=0;
-      if(closed||generation!==obsGeneration)return;
-      if(data.state==='ended'){obsFailed(data.reason||'OBS 방송이 종료되었습니다.');return;}
-      if(data.state==='offered'&&data.offer&&!obsSession)await acceptObsOffer(data,generation);
-      if(generation!==obsGeneration||closed)return;
-      if(obsPeer&&obsSession===data.sessionId){
-        const candidates=data.candidates||[];
-        while(obsCandidateCursor<candidates.length){
-          const candidate=candidates[obsCandidateCursor++];
-          try{await obsPeer.addIceCandidate(candidate);}catch{/* Ignore duplicate/late candidates. */}
-        }
-      }
-    } catch(error){if(generation===obsGeneration&&!closed){obsPollFailures++;if(!started||obsPollFailures>=4)obsFailed(error.message);}}
+      await handleObsData(data,generation);
+    } catch(error){if(generation===obsGeneration&&!closed){obsPollFailures++;if(obsPollFailures>=3)obsFailed(error.message);}}
     finally{if(generation===obsGeneration)obsPollBusy=false;}
   }
-  async function prepareObs(){
+  async function prepareObs({replaceLive=false}={}){
     if(started||closed||obsPreparing)return;
     if(!window.isSecureContext||typeof RTCPeerConnection==='undefined'){toast('HTTPS와 WebRTC를 지원하는 브라우저에서 연결하세요.','error');return;}
     stopObsBridge(false);obsPreparing=true;
@@ -855,19 +861,32 @@ function openSiteBroadcastStudio(live) {
     const button=$('#prepareObsWhip');if(button)button.disabled=true;
     setObsState('서버 URL과 토큰을 생성하고 있습니다.','준비 중');
     try {
-      const config=await api(obsPath+'/prepare',{method:'POST',body:'{}'});
+      const fresh=await api('/api/bootstrap',{cache:'no-store'});
+      if(!fresh.user||!fresh.csrfToken)throw new Error('Roblox 로그인 세션이 만료되었습니다. 새로 로그인하세요.');
+      if(closed||generation!==obsGeneration)return;
+      state.csrf=fresh.csrfToken;
+      const config=await api(obsPath+'/prepare',{method:'POST',body:JSON.stringify({replaceLive})});
+      if(!config?.serverUrl||!config?.bearerToken)throw new Error('OBS 연결 주소 또는 토큰을 받지 못했습니다. 다시 생성하세요.');
       if(closed||generation!==obsGeneration)return;
       obsConfig=config;
       $('#obsWhipUrl').value=config.serverUrl;$('#obsWhipToken').value=config.bearerToken;$('#obsWhipFields').classList.remove('hidden');
       setObsState('OBS에서 서비스 WHIP을 선택하고 서버 URL과 Bearer Token을 입력한 뒤 방송 시작을 누르세요.','대기 중');
+      setStatus('OBS 연결 정보 준비 완료 · OBS에서 송출을 시작하세요.');
       if(button){button.disabled=false;button.textContent='OBS 연결 정보 다시 생성';}
       disableCaptureChoices(false);
+      // SSE delivers offers immediately even when a background tab throttles timers.
+      if(typeof EventSource!=='undefined'){
+        obsEvents=new EventSource(obsPath+'/events');
+        obsEvents.onmessage=event=>{
+          try{void handleObsData(JSON.parse(event.data),generation).catch(err=>{if(generation===obsGeneration&&!closed)obsFailed(err.message);});}catch{}
+        };
+      }
       await pollObs(generation);
-      if(generation===obsGeneration&&!closed)obsTimer=setInterval(()=>void pollObs(generation),750);
+      if(generation===obsGeneration&&!closed)obsTimer=setInterval(()=>void pollObs(generation),1000);
     } catch(error){if(!closed&&generation===obsGeneration)obsFailed(error.message);}
     finally{if(generation===obsGeneration)obsPreparing=false;}
   }
-  $('#prepareObsWhip')?.addEventListener('click',()=>{if(!started)void prepareObs();});
+  $('#prepareObsWhip')?.addEventListener('click',()=>{if(!started)void prepareObs({replaceLive:live.status==='live'});});
   const copyObsField=async id=>{const field=$('#'+id);if(!field?.value)return;try{await navigator.clipboard.writeText(field.value);toast('복사했습니다.');}catch{field.select();toast('자동 복사에 실패했습니다. 직접 복사해 주세요.','error');}};
   $('#copyObsUrl')?.addEventListener('click',()=>void copyObsField('obsWhipUrl'));
   $('#copyObsToken')?.addEventListener('click',()=>void copyObsField('obsWhipToken'));
@@ -916,6 +935,8 @@ function openSiteBroadcastStudio(live) {
     closeModal();
     toast('사이트 방송을 종료했습니다.');
   });
+  if(live.status!=='live')void prepareObs();
+  else setObsState('진행 중인 이전 방송입니다. 기존 방송 초기화 버튼을 누르면 새 연결 정보를 발급합니다.','재연결 필요');
 }
 
 function appendLiveFloatingMessage(containerId, message) {
