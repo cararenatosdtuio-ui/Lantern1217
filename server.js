@@ -21,11 +21,12 @@ const cloudUrl=String(process.env.LANTERN_STORAGE_URL||'');
 const cloudSecret=String(process.env.LANTERN_STORAGE_SECRET||'');
 const cloudEnabled=Boolean(cloudUrl && cloudSecret.length>=32);
 const maxUploadBytes = Math.min(cloudEnabled?50*1024*1024:Infinity,Math.max(10_000_000, Number(process.env.MAX_UPLOAD_BYTES) || 1024 * 1024 * 1024));
-const maxVideoDurationSeconds = 1800;
-const VIDEO_LIMITS = Object.freeze({normal:1800,short:300,music:43200});
+const maxVideoDurationSeconds = 3600;
+const VIDEO_LIMITS = Object.freeze({normal:3600,short:300,music:3600});
 const MIN_LIVE_FOLLOWERS = 100;
 const CREATOR_BADGE_THRESHOLD = 100000;
 const CREATOR_BADGE_ID = 'lantern-creator-100k';
+const DEVELOPER_ROBLOX_ID = '11864894457'; // Cararenato_Studio10 · immutable OAuth subject
 const ffprobeBinary = process.env.FFPROBE_PATH || ffprobeStatic?.path || 'ffprobe';
 const ROOT = __dirname;
 // Set LANTERN_DATA_DIR to a mounted persistent volume (for example /var/data/lantern).
@@ -483,12 +484,13 @@ function hasPlus(id) {
   return Boolean(row && row.subscribed===1 && row.checked_at > Date.now()-60*60*1000);
 }
 function creatorBadge(userId) {
+  if(String(userId)===DEVELOPER_ROBLOX_ID)return {id:'lantern-developer',label:'LANTERN 개발자',source:'developer',threshold:0,official:false};
   const row = db.prepare('SELECT unlocked_at,followers_at_unlock FROM creator_achievement_badges WHERE user_id=? AND badge_id=?').get(String(userId), CREATOR_BADGE_ID);
   const valid=!!row && typeof row.unlocked_at==='string' && row.unlocked_at.length>0 && Number.isSafeInteger(row.followers_at_unlock) && row.followers_at_unlock>=CREATOR_BADGE_THRESHOLD;
   return valid ? {id:CREATOR_BADGE_ID, label:'LANTERN 100K', threshold:CREATOR_BADGE_THRESHOLD, source:'roblox', unlockedAt:row.unlocked_at} : null;
 }
 async function syncCreatorBadge(userId,count) {
-  if (!Number.isSafeInteger(count) || count < CREATOR_BADGE_THRESHOLD || !db.prepare('SELECT 1 FROM users WHERE user_id=?').get(String(userId))) return;
+  if (String(userId)===DEVELOPER_ROBLOX_ID || !Number.isSafeInteger(count) || count < CREATOR_BADGE_THRESHOLD || !db.prepare('SELECT 1 FROM users WHERE user_id=?').get(String(userId))) return;
   const result=db.prepare('INSERT OR IGNORE INTO creator_achievement_badges(user_id,badge_id,followers_at_unlock) VALUES(?,?,?)').run(String(userId),CREATOR_BADGE_ID,count);
   if(result.changes && cloudEnabled) {
     try { await persistCloud(); } catch(err) { console.error('Creator badge save:',err.message); }
@@ -715,15 +717,31 @@ async function refreshCreatorBadge(userId) {
 async function refreshCreatorBadges(rows, field) {
   await Promise.all([...new Set(rows.map(row=>String(row[field])))].map(refreshCreatorBadge));
 }
+// Automatic server-side sweep covers registered creators who are not visiting the site.
+let badgeSweepCursor='';
+let badgeSweepRunning=false;
+async function sweepCreatorBadges(){
+  if(badgeSweepRunning||cloudBroken)return;
+  badgeSweepRunning=true;
+  try{
+    const rows=db.prepare(`SELECT u.user_id FROM users u LEFT JOIN creator_achievement_badges b
+      ON b.user_id=u.user_id AND b.badge_id=? WHERE b.user_id IS NULL AND u.user_id<>? AND u.user_id>? ORDER BY u.user_id LIMIT 16`)
+      .all(CREATOR_BADGE_ID,DEVELOPER_ROBLOX_ID,badgeSweepCursor);
+    if(!rows.length){badgeSweepCursor='';return;}
+    badgeSweepCursor=rows.at(-1).user_id;
+    await refreshCreatorBadges(rows,'user_id');
+    if(rows.length<16)badgeSweepCursor='';
+  }catch(err){console.error('Creator badge sweep:',err.message);}finally{badgeSweepRunning=false;}
+}
 app.get('/api/roblox/creator-badge/:id', async (req,res)=>{
   const id=String(req.params.id);
   if(!/^[1-9]\d{0,19}$/.test(id))return res.status(400).json({error:'Invalid Roblox User ID'});
   res.setHeader('Cache-Control','public, max-age=30');
   const registered=!!db.prepare('SELECT 1 FROM users WHERE user_id=?').get(id);
-  if(!registered)return res.json({userId:id,eligible:false,badge:null,threshold:CREATOR_BADGE_THRESHOLD,source:'roblox',official:false});
+  if(!registered && id!==DEVELOPER_ROBLOX_ID)return res.json({userId:id,eligible:false,badge:null,threshold:CREATOR_BADGE_THRESHOLD,source:'roblox',official:false});
   await refreshCreatorBadge(id);
   const badge=creatorBadge(id);
-  res.json({userId:id,eligible:!!badge,badge,threshold:CREATOR_BADGE_THRESHOLD,source:'roblox',official:false});
+  res.json({userId:id,eligible:!!badge,badge,threshold:badge?.threshold??CREATOR_BADGE_THRESHOLD,source:badge?.source??'roblox',official:false});
 });
 app.get('/api/me/live-eligibility', requireAuth, async (req, res) => {
   const followersCount = await getFollowerCount(req.session.userId);
@@ -996,10 +1014,15 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
 
   const processingStarted=Date.now();
-  const ageRestriction = String(req.body.age_restriction) === '19' ? 19 : 0;
+  // No age category is offered. Old clients may not submit mature videos for public release.
+  if(req.body.age_restriction!=null && String(req.body.age_restriction)!=='0'){
+    fs.unlink(req.file.path,()=>{});
+    return res.status(400).json({error:'모든 이용자가 볼 수 있는 동영상만 게시할 수 있습니다.'});
+  }
+  const ageRestriction=0;
   if(req.body.content_declaration!=='yes'){
     fs.unlink(req.file.path,()=>{});
-    return res.status(400).json({error:'게시 권리 및 시청 연령 확인에 동의해야 합니다.'});
+    return res.status(400).json({error:'게시 권리 및 전체 이용가 콘텐츠 확인에 동의해야 합니다.'});
   }
   const videoKind = String(req.body.video_kind || 'normal');
   if (!Object.hasOwn(VIDEO_LIMITS,videoKind)) {
@@ -1022,7 +1045,7 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
   if (durationSeconds > VIDEO_LIMITS[videoKind] || (videoKind==='music' && !hasAudio)) {
     fs.unlink(req.file.path,()=>{});
-    return res.status(400).json({error:videoKind==='music' && !hasAudio ? '음악 롱폼에는 오디오가 필요합니다.' : '영상 길이 제한: 일반 30분 / 숏폼 5분 / 음악 롱폼 12시간'});
+    return res.status(400).json({error:videoKind==='music' && !hasAudio ? '음악 롱폼에는 오디오가 필요합니다.' : '영상 길이 제한: 일반·음악 1시간 / 숏폼 5분'});
   }
 
   let finalFile = req.file;
@@ -1046,9 +1069,9 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
 
   const id = makeId(12);
-  // Publish all-age uploads on verified storage commit; restricted uploads remain private.
+  // Publish eligible uploads on verified storage commit; legacy restricted uploads stay private.
   // Technical metadata validation is not an automated content-safety review.
-  const status=ageRestriction===19?'pending':'approved';
+  const status='approved';
   const storedPath = path.join(UPLOAD_DIR, path.basename(finalFile.filename));
   try {
     const fd = fs.openSync(storedPath, 'r');
@@ -1084,16 +1107,11 @@ app.post('/api/videos', requireAuth, requireCsrf, uploadLimiter, (req, res, next
   }
   if(cloudEnabled)fs.unlink(storedPath,()=>{});
   const processingMs=Date.now()-processingStarted;
-  res.status(201).json({ok:true,id,status,source,ageRestriction,processingMs,message:status==='approved'?'업로드 완료 · 동영상이 공개되었습니다.':'업로드 완료 · 19세 제한으로 비공개입니다.'});
+  res.status(201).json({ok:true,id,status,source,ageRestriction,processingMs,message:'업로드 완료 · 동영상이 공개되었습니다.'});
 });
 
-// Owners may increase a restriction; they cannot remove a review-imposed restriction.
-app.patch('/api/videos/:id/age-restriction', requireAuth, requireCsrf, (req,res) => {
-  if (Number(req.body.ageRestriction) !== 19) return res.status(400).json({error:'연령 제한은 19세 이상으로만 강화할 수 있습니다.'});
-  const result = db.prepare('UPDATE videos SET age_restriction=19 WHERE id=? AND creator_id=?').run(req.params.id, req.session.userId);
-  if (!result.changes) return res.sendStatus(404);
-  res.json({ok:true, ageRestriction:19});
-});
+// Retain the old database restriction field to keep previously hidden content private.
+app.patch('/api/videos/:id/age-restriction',requireAuth,requireCsrf,(_req,res)=>res.status(410).json({error:'시청 연령 선택 기능이 종료되었습니다.'}));
 app.get('/api/videos/:id/comments', async (req, res) => {
   const video = db.prepare("SELECT id FROM videos WHERE id = ? AND status = 'approved' AND age_restriction = 0").get(req.params.id);
   if (!video) return res.status(404).json({ error: '영상을 찾을 수 없습니다.' });
@@ -1619,11 +1637,11 @@ app.get('/api/admin/pending', requireAuth, (req, res) => {
 });
 app.post('/api/admin/videos/:id/:decision', requireAuth, requireCsrf, (req, res) => {
   if (!isAdmin(req.session.userId)) return res.sendStatus(403);
-  const status = ['approve','restrict'].includes(req.params.decision) ? 'approved' : req.params.decision === 'reject' ? 'rejected' : null;
+  const status = req.params.decision === 'approve' ? 'approved' : req.params.decision === 'reject' ? 'rejected' : null;
   if (!status) return res.status(400).json({ error: '잘못된 검토 명령입니다.' });
   // Until a trusted reviewer workflow exists, do not approve unrestricted uploads.
   if (req.params.decision === 'approve') return res.status(503).json({error:'검증된 콘텐츠 심사 연동 후 전체 공개할 수 있습니다.'});
-  const result = db.prepare("UPDATE videos SET status=?, age_restriction=CASE WHEN ?='restrict' THEN 19 ELSE age_restriction END WHERE id=? AND status='pending'").run(status, req.params.decision, req.params.id);
+  const result = db.prepare("UPDATE videos SET status=? WHERE id=? AND status='pending'").run(status, req.params.id);
   if (!result.changes) return res.status(404).json({ error: '검토 대기 영상을 찾지 못했습니다.' });
   res.json({ ok: true, status });
 });
@@ -1643,6 +1661,9 @@ async function startServer(){
   checkVideoSchema();
   if(cloudEnabled)await persistCloud();
   if(redisClient){await redisClient.connect();console.log('Shared session store connected');}
+  // No game-side installation is required for website badges. The server self-checks while running.
+  setTimeout(()=>void sweepCreatorBadges(),15000).unref();
+  setInterval(()=>void sweepCreatorBadges(),120000).unref();
   app.listen(PORT, '0.0.0.0', () => {
   console.log(`LANTERN : Roblox Live is running at http://localhost:${PORT}`);
   if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_PERSISTENT_STORAGE) {
