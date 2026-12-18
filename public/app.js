@@ -1,6 +1,6 @@
 'use strict';
 
-const state = { user: null, csrf: '', robloxConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: null, robloxRedirectUri: '', persistentStorageConfigured: false, page: 'home', lives: [], videos: [], creators: [] };
+const state = { category: 'all', user: null, csrf: '', robloxConfigured: false, minLiveFollowers: 100, placeId: null, isAdmin: false, maxLiveViewers: 3, maxUploadBytes: 1024 * 1024 * 1024, maxVideoDurationSeconds: null, robloxRedirectUri: '', persistentStorageConfigured: false, page: 'home', lives: [], videos: [], creators: [] };
 let liveChatSource = null;
 let momentFeedObserver = null;
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -30,6 +30,7 @@ function setPage(page) {
   state.page = page;
   $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
   $$('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === page && (el.classList.contains('nav-link') || el.classList.contains('side-link'))));
+  if (window.matchMedia('(max-width: 800px)').matches) { document.body.classList.remove('sidebar-collapsed'); $('#menuToggle')?.setAttribute('aria-expanded','false'); }
   if (page !== 'moments') {
     if (momentFeedObserver) { momentFeedObserver.disconnect(); momentFeedObserver = null; }
     $$('.moment-feed-video').forEach(video => video.pause());
@@ -174,11 +175,26 @@ function resumeMomentFeed() {
   if (video) video.play().catch(() => {});
 }
 
+function renderHomeFeed() {
+  const category = state.category;
+  const matches = item => {
+    if (category === 'all') return true;
+    const value = [item.title,item.description,item.creator?.displayName].filter(Boolean).join(' ');
+    if (category === 'roblox') return /roblox|로블록스|r\d+|blox/i.test(value);
+    if (category === 'minecraft') return /minecraft|마인크래프트|마크/i.test(value);
+    return /game|게임|플레이|rpg|simulator|obby/i.test(value);
+  };
+  const lives=state.lives.filter(matches), videos=state.videos.filter(matches);
+  const liveEmpty = category==='all' ? '<div class="empty-state home-empty"><span class="empty-icon live-empty-icon">◉</span><div><strong>현재 방송 중인 라이브가 없어요.</strong><p>첫 방송을 시작해 보세요.</p></div><button class="btn btn-outline" data-action="studio">방송 시작</button></div>' : '<div class="empty-state home-empty">이 카테고리의 라이브가 없습니다.</div>';
+  const videoEmpty = category==='all' ? '<div class="empty-state home-empty"><span class="empty-icon">▶</span><div><strong>공개된 동영상이 아직 없어요.</strong><p>첫 동영상을 업로드해 보세요.</p></div><button class="btn btn-outline" data-action="upload">영상 업로드</button></div>' : '<div class="empty-state home-empty">이 카테고리의 동영상이 없습니다.</div>';
+  if($('#homeLiveGrid')) $('#homeLiveGrid').innerHTML=lives.length?lives.slice(0,3).map(liveCard).join(''):liveEmpty;
+  if($('#homeMomentGrid')) $('#homeMomentGrid').innerHTML=videos.length?videos.map(momentCard).join(''):videoEmpty;
+}
 async function loadLives() {
   try {
     const data = await api('/api/live'); state.lives = data.items || [];
     $('#liveGrid').innerHTML = state.lives.length ? state.lives.map(liveCard).join('') : '<div class="empty-state">아직 진행 중인 방송이 없어요. 첫 방송을 시작해 보세요.</div>';
-    if($('#homeLiveGrid')) $('#homeLiveGrid').innerHTML = state.lives.slice(0,3).length ? state.lives.slice(0,3).map(liveCard).join('') : '<div class="empty-state">현재 라이브가 없습니다.</div>';
+    renderHomeFeed();
     $('#statLive').textContent = String(state.lives.length).padStart(2, '0');
     if ($('#liveCountLabel')) $('#liveCountLabel').textContent = `${state.lives.length.toLocaleString()}개 방송`; 
   } catch (err) { toast(err.message, 'error'); }
@@ -186,10 +202,9 @@ async function loadLives() {
 async function loadVideos(target = 'homeMomentGrid') {
   try {
     const data = await api('/api/videos', { cache: 'no-store' }); state.videos = data.items || [];
-    const html = state.videos.length ? state.videos.map(momentCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
     const shortVideos = state.videos.filter(v=>v.videoKind==='short');
     const feedHtml = shortVideos.length ? shortVideos.map(momentFeedCard).join('') : '<div class="empty-state">아직 공개된 Moments가 없어요. 첫 영상을 업로드해 보세요.</div>';
-    $('#homeMomentGrid').innerHTML = html;
+    renderHomeFeed();
     if ($('#momentGrid')) {
       $('#momentGrid').innerHTML = feedHtml;
       observeMomentFeed();
@@ -1326,7 +1341,7 @@ async function doSearch() {
   $('#searchLiveGrid').innerHTML = lives.length ? lives.map(liveCard).join('') : '<div class="empty-state">일치하는 라이브 방송이 없습니다.</div>';
   $('#searchMomentGrid').innerHTML = videos.length ? videos.map(momentCard).join('') : '<div class="empty-state">일치하는 동영상이 없습니다.</div>';
   $('#searchCreatorGrid').innerHTML = '<div class="empty-state">크리에이터를 검색하는 중...</div>';
-  if (window.matchMedia('(max-width: 700px)').matches) $('#searchPanel').classList.remove('search-open');
+  if (window.matchMedia('(max-width: 800px)').matches) $('#searchPanel').classList.remove('search-open');
   try {
     const data = await api(`/api/creators?q=${encodeURIComponent(q)}`);
     const creators = data.items || [];
@@ -1354,16 +1369,15 @@ async function init() {
   $('#searchToggle').addEventListener('click', () => { if (window.matchMedia('(max-width: 700px)').matches) $('#searchPanel').classList.toggle('search-open'); $('#searchPanel').classList.remove('hidden'); $('#searchInput').focus(); });
   $('#searchButton').addEventListener('click', doSearch);
   $('#searchInput').addEventListener('keydown', event => { if (event.key === 'Enter') doSearch(); });
-  $('#menuToggle')?.addEventListener('click', () => document.body.classList.toggle('sidebar-collapsed'));
+  $('#menuToggle')?.addEventListener('click', () => { const active=document.body.classList.toggle('sidebar-collapsed'); $('#menuToggle').setAttribute('aria-expanded',String(active)); });
+  $('#browseVideos')?.addEventListener('click', () => {
+    state.category='all'; $$('[data-category]').forEach(el=>el.classList.toggle('active',el.dataset.category==='all'));
+    renderHomeFeed(); $('#homeMomentGrid')?.scrollIntoView({behavior:'smooth',block:'start'});
+  });
   $$('[data-category]').forEach(button => button.addEventListener('click', () => {
     $$('[data-category]').forEach(item => item.classList.toggle('active', item === button));
-    const category = button.dataset.category;
-    const matches = text => { const value = String(text || '').toLowerCase(); if (category === 'all') return true; if (category === 'roblox') return /roblox|로블록스|r\d+|blox/i.test(value); if (category === 'minecraft') return /minecraft|마인크래프트|마크/i.test(value); return /game|게임|플레이|rpg|simulator|obby/i.test(value); };
-    const lives = state.lives.filter(item => matches(`${item.title} ${item.creator?.displayName || ''}`));
-    const videos = state.videos.filter(item => matches(`${item.title} ${item.creator?.displayName || ''}`));
-    if($('#homeLiveGrid')) $('#homeLiveGrid').innerHTML = lives.length ? lives.slice(0,3).map(liveCard).join('') : '<div class="empty-state">이 카테고리의 라이브가 없습니다.</div>';
-    $('#homeMomentGrid').innerHTML = videos.length ? videos.map(momentCard).join('') : '<div class="empty-state">이 카테고리의 영상이 없습니다.</div>';
-    setPage('home');
+    state.category=button.dataset.category;
+    renderHomeFeed(); setPage('home');
   }));
   document.addEventListener('keydown', event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -1377,6 +1391,7 @@ async function init() {
     const page = event.target.closest('[data-page]'); if (page) { setPage(page.dataset.page); return; }
     const action = event.target.closest('[data-action]'); if (action) {
       const name = action.dataset.action;
+      if(window.matchMedia('(max-width: 800px)').matches){document.body.classList.remove('sidebar-collapsed');$('#menuToggle')?.setAttribute('aria-expanded','false');}
       if (name === 'studio') showStudio();
       if (name === 'create-menu') showCreateMenu();
       if (name === 'upload') showUpload();
