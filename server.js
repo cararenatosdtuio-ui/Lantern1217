@@ -483,8 +483,9 @@ function hasPlus(id) {
   return Boolean(row && row.subscribed===1 && row.checked_at > Date.now()-60*60*1000);
 }
 function creatorBadge(userId) {
-  const row = db.prepare('SELECT unlocked_at FROM creator_achievement_badges WHERE user_id=? AND badge_id=?').get(String(userId), CREATOR_BADGE_ID);
-  return row ? {id:CREATOR_BADGE_ID, label:'LANTERN 100K', threshold:CREATOR_BADGE_THRESHOLD, source:'roblox', unlockedAt:row.unlocked_at} : null;
+  const row = db.prepare('SELECT unlocked_at,followers_at_unlock FROM creator_achievement_badges WHERE user_id=? AND badge_id=?').get(String(userId), CREATOR_BADGE_ID);
+  const valid=!!row && typeof row.unlocked_at==='string' && row.unlocked_at.length>0 && Number.isSafeInteger(row.followers_at_unlock) && row.followers_at_unlock>=CREATOR_BADGE_THRESHOLD;
+  return valid ? {id:CREATOR_BADGE_ID, label:'LANTERN 100K', threshold:CREATOR_BADGE_THRESHOLD, source:'roblox', unlockedAt:row.unlocked_at} : null;
 }
 async function syncCreatorBadge(userId,count) {
   if (!Number.isSafeInteger(count) || count < CREATOR_BADGE_THRESHOLD || !db.prepare('SELECT 1 FROM users WHERE user_id=?').get(String(userId))) return;
@@ -716,9 +717,11 @@ async function refreshCreatorBadges(rows, field) {
 }
 app.get('/api/roblox/creator-badge/:id', async (req,res)=>{
   const id=String(req.params.id);
-  if(!/^\d{1,20}$/.test(id))return res.status(400).json({error:'Invalid Roblox User ID'});
+  if(!/^[1-9]\d{0,19}$/.test(id))return res.status(400).json({error:'Invalid Roblox User ID'});
   res.setHeader('Cache-Control','public, max-age=30');
-  if(db.prepare('SELECT 1 FROM users WHERE user_id=?').get(id))await refreshCreatorBadge(id);
+  const registered=!!db.prepare('SELECT 1 FROM users WHERE user_id=?').get(id);
+  if(!registered)return res.json({userId:id,eligible:false,badge:null,threshold:CREATOR_BADGE_THRESHOLD,source:'roblox',official:false});
+  await refreshCreatorBadge(id);
   const badge=creatorBadge(id);
   res.json({userId:id,eligible:!!badge,badge,threshold:CREATOR_BADGE_THRESHOLD,source:'roblox',official:false});
 });
