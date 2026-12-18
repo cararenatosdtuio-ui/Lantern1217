@@ -47,13 +47,14 @@ function stopModalResources() {
   if (liveChatSource) { liveChatSource.close(); liveChatSource = null; }
 }
 function showModal(html) {
-  $('.modal')?.classList.remove('video-watch-modal');
+  $('.modal')?.classList.remove('video-watch-modal','live-watch-modal');
   stopModalResources();
   $$('.moment-feed-video').forEach(video => video.pause());
   $('#modalContent').innerHTML = html;
   $('#modalBackdrop').classList.remove('hidden');
 }
 function closeModal() {
+  $('.modal')?.classList.remove('video-watch-modal','live-watch-modal');
   stopModalResources();
   $('#modalBackdrop').classList.add('hidden');
   $('#modalContent').innerHTML = '';
@@ -327,7 +328,7 @@ async function openProfile(id) {
     setPage('profile');
     $('#profileContent').innerHTML = `<div class="profile-cover ${c.isPlus ? 'plus-cover' : 'basic-cover'}">${c.isPlus && c.avatarUrl ? `<img class="profile-theme-avatar" src="${esc(c.avatarUrl)}" alt="">` : ''}${c.isPlus ? '<span class="plus-mark">ROBLOX PLUS</span>' : ''}</div>
       <div class="profile-head">${avatar(c.avatarUrl)}<div class="profile-info"><h1>${esc(c.displayName)}</h1><p>@${esc(c.username)} · Roblox User ID ${esc(c.userId)}</p></div>
-        <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${'Roblox 팔로우 ↗'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${!isOwnChannel ? `<button class="btn btn-outline" data-support-creator="${esc(c.userId)}">Robux 후원 ↗</button>` : ''}</div></div>
+        <div class="profile-actions">${!isOwnChannel && state.user ? `<button class="btn btn-primary" id="followProfileCreator">${'Roblox 팔로우 ↗'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(c.userId)}" target="_blank" rel="noreferrer">Roblox 프로필 ↗</a>${isOwnChannel ? '<button class="btn btn-outline" data-feature-action="banner-settings">라이브 후원 설정</button>' : ''}</div></div>
       <div class="profile-stats"><span><strong>${c.followersCount == null ? '—' : Number(c.followersCount).toLocaleString()}</strong> Roblox followers</span><span><strong>${data.videos.length}</strong> Moments</span><span><strong>${data.lives.length}</strong> Live</span></div>
       ${data.spawnEffects?.selectedEffect ? `<section class="profile-spawn-reward"><div class="section-heading"><div><div class="eyebrow">CREATOR REWARD</div><h2>대표 스폰 이펙트</h2></div><span class="reward-developer">Cararenato_Studio10 · FREE</span></div><div class="profile-spawn-reward-card">${rewardArt(data.spawnEffects.selectedEffect)}<div><strong>${esc(data.spawnEffects.selectedEffect.name)}</strong><p>Roblox 팔로워 달성 보상 · ${Number(data.spawnEffects.unlockedCount || 0)}개 해금</p><small>LANTERN LIVE 영상 화면에서 표시되는 효과</small></div></div></section>` : ''}
       <section class="channel-announcements"><div class="section-heading"><div><div class="eyebrow">CREATOR UPDATES</div><h2>채널 공지</h2></div>${isOwnChannel ? '<button class="btn btn-outline" id="writeChannelAnnouncement">＋ 공지 작성</button>' : ''}</div>
@@ -355,6 +356,7 @@ function showCreateMenu() {
       <button type="button" class="create-menu-option" id="chooseCreateUpload"><span class="create-menu-icon">⇧</span><span class="create-menu-copy"><strong>영상 업로드</strong><small>기기에 저장된 MP4 · M4V · WebM · MOV 영상을 선택해 게시</small></span><span class="create-menu-arrow">›</span></button>
       <button type="button" class="create-menu-option" id="chooseCreateAnnouncement"><span class="create-menu-icon">▤</span><span class="create-menu-copy"><strong>채널 공지</strong><small>내 채널에 새 소식과 안내 글 게시</small></span><span class="create-menu-arrow">›</span></button>
       <button type="button" class="create-menu-option" id="chooseCreateLive"><span class="create-menu-icon">●</span><span class="create-menu-copy"><strong>라이브 설정 및 시작</strong><small>방송 제목과 송출 방식 설정 · Roblox 팔로워 100명 이상</small></span><span class="create-menu-arrow">›</span></button>
+      <button type="button" class="create-menu-option" data-feature-action="banner-settings"><span class="create-menu-icon">♥</span><span class="create-menu-copy"><strong>라이브 후원 설정</strong><small>시청 화면에 표시할 Roblox 후원 게임 패스를 등록</small></span><span class="create-menu-arrow">›</span></button>
     </div>`);
   $('#chooseCreateUpload').addEventListener('click', () => { closeModal(); showUpload(); });
   $('#chooseCreateAnnouncement').addEventListener('click', () => { closeModal(); showAnnouncementComposer(); });
@@ -386,12 +388,29 @@ function openLive(item) {
   if (!state.user) return requireLogin('사이트에서 진행하는 라이브를 시청하려면 Roblox 로그인하세요.');
   if (String(item.creator.userId) === String(state.user.userId)) return showStudio();
 
-  showModal(`<div class="eyebrow">LANTERN LIVE · SCREEN SHARE</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)} · Roblox User ID ${esc(item.creator.userId)}</p>
-    <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div>${item.spawnEffect ? `<div class="live-spawn-effect-overlay">${rewardArt(item.spawnEffect, 'live-reward-art')}<strong>${esc(item.spawnEffect.name)}</strong><small>CREATOR MILESTONE REWARD</small></div>` : ''}</div>
-    <div id="siteViewerStatus" class="live-status">방송자와 WebRTC로 직접 연결하는 중...</div>
-    <div class="modal-actions">${String(item.creator.userId) !== String(state.user.userId) ? `<button class="btn btn-primary" id="followLiveCreator">${item.creator.isFollowing ? '팔로잉' : '채널 팔로우'}</button>` : ''}<a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noreferrer">Roblox 프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
-    <div class="live-chat-box"><div class="chat-heading">LIVE CHAT <span>COMMUNITY</span></div><div id="liveChatMessages" class="chat-messages">채팅을 불러오는 중...</div><form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅에 참여하려면 로그인하세요..." required><button class="btn btn-primary" type="submit">전송</button></form></div>
-    <p class="moderation-note">방송자는 OBS 가상 카메라 또는 화면 공유로 송출합니다. 스트림 키 방식은 지원하지 않습니다. 영상은 방송자 PC에서 각 시청자에게 WebRTC로 전송됩니다.${item.spawnEffect ? ` 선택된 ${esc(item.spawnEffect.name)} 보상 효과도 LANTERN 시청 화면에 표시됩니다.` : ''}</p>`);
+  showModal(`<div class="live-watch-header"><span class="live-watch-label"><i></i> LIVE</span><h2>${esc(item.title)}</h2></div>
+    <div class="live-watch-layout">
+      <div class="live-watch-main">
+        <div class="live-video-stage"><video id="livePlayer" class="video-player" controls autoplay playsinline></video><div id="liveChatOverlay" class="live-chat-overlay" aria-live="polite" aria-atomic="false"></div>${item.spawnEffect ? `<div class="live-spawn-effect-overlay">${rewardArt(item.spawnEffect, 'live-reward-art')}<strong>${esc(item.spawnEffect.name)}</strong><small>CREATOR MILESTONE REWARD</small></div>` : ''}</div>
+        <div id="siteViewerStatus" class="live-status">방송자와 WebRTC로 직접 연결하는 중...</div>
+        <div class="live-watch-creator">${item.creator.avatarUrl ? avatar(item.creator.avatarUrl) : '<span class="avatar live-creator-placeholder" aria-hidden="true">L</span>'}<div><strong>${esc(item.creator.displayName || item.creator.username)}</strong><small>@${esc(item.creator.username || 'Roblox')}</small></div><button class="btn btn-outline" id="followLiveCreator">Roblox 팔로우 ↗</button></div>
+        <div class="live-watch-tools"><a class="btn btn-outline" href="${profileLink(item.creator.userId)}" target="_blank" rel="noopener noreferrer">프로필</a><button class="btn btn-outline" id="reportLive">방송 신고</button></div>
+        <p class="moderation-note">방송자는 OBS 가상 카메라 또는 화면 공유로 송출합니다. 영상은 WebRTC로 전송됩니다.</p>
+      </div>
+      <aside class="live-chat-box live-chat-rail" aria-label="실시간 채팅">
+        <div class="chat-heading">실시간 채팅 <span>LIVE</span></div>
+        <div id="liveChatMessages" class="chat-messages" role="log" aria-live="polite">채팅을 불러오는 중...</div>
+        <section id="liveSupportPanel" class="live-support-panel hidden" aria-labelledby="liveSupportTitle">
+          <div class="live-support-head"><span class="live-support-heart" aria-hidden="true">♥</span><div><h3 id="liveSupportTitle">Robux 후원</h3><p>${esc(item.creator.displayName || item.creator.username)} 님의 방송을 응원하세요.</p></div><button type="button" id="closeLiveSupport" class="live-support-close" aria-label="후원 닫기">×</button></div>
+          <div id="liveSupportOffer" class="live-support-offer" aria-live="polite">등록된 후원을 확인하는 중...</div>
+          <form id="liveSupportMessageForm" class="live-support-message-form"><label for="liveSupportMessage">응원 메시지 (무료 채팅)</label><div class="live-support-message-row"><input class="field" id="liveSupportMessage" name="body" maxlength="270" required placeholder="방송을 응원해 주세요!"><button type="submit" class="btn btn-outline">보내기</button></div><small>결제와 별개로 일반 채팅에 전송됩니다.</small></form>
+        </section>
+        <form id="liveChatForm" class="chat-form"><input class="field" name="body" maxlength="300" placeholder="채팅 메시지 입력" required aria-label="채팅 메시지"><button class="btn btn-primary" type="submit">전송</button></form>
+        <div class="live-chat-toolbar"><button id="toggleLiveSupport" class="live-support-toggle" type="button" aria-controls="liveSupportPanel" aria-expanded="false"><span aria-hidden="true">♥</span> 후원하기</button><a href="https://www.roblox.com/transactions" target="_blank" rel="noopener noreferrer">Robux 거래 내역 ↗</a></div>
+      </aside>
+    </div>`);
+  $('.modal')?.classList.add('live-watch-modal');
+  bindLiveSupport(item);
 
   openSiteLiveViewer(item).catch(err => {
     const status = $('#siteViewerStatus');
@@ -419,6 +438,58 @@ function openLive(item) {
       await api(`/api/live/${encodeURIComponent(item.id)}/messages`, { method: 'POST', body: JSON.stringify({ body }) });
       event.currentTarget.reset();
     } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+// The checkout remains in a new Roblox tab. Never close or recreate the playing stream.
+function bindLiveSupport(item) {
+  const toggle = $('#toggleLiveSupport'), panel = $('#liveSupportPanel'), offer = $('#liveSupportOffer');
+  if (!toggle || !panel || !offer) return;
+  let requestGeneration = 0;
+  const hide = () => {
+    requestGeneration++;
+    panel.classList.add('hidden');
+    toggle.setAttribute('aria-expanded','false');
+    toggle.focus();
+  };
+  const show = async () => {
+    panel.classList.remove('hidden');
+    toggle.setAttribute('aria-expanded','true');
+    offer.innerHTML = '<p class="live-support-status">등록된 후원 정보를 확인하는 중...</p>';
+    const generation = ++requestGeneration;
+    try {
+      const result = await api('/api/creators/' + encodeURIComponent(item.creator.userId) + '/support',{cache:'no-store'});
+      if (generation !== requestGeneration || !offer.isConnected) return;
+      const passId = String(result.gamepassId || '');
+      if (!/^\d{1,20}$/.test(passId)) throw new Error('등록된 게임 패스가 올바르지 않습니다.');
+      const url = 'https://www.roblox.com/game-pass/' + encodeURIComponent(passId);
+      offer.innerHTML = `<div class="live-support-product"><span class="live-support-coin" aria-hidden="true">R$</span><div><strong>Roblox 게임 패스 후원</strong><small>가격과 판매자는 Roblox 구매 화면에서 확인</small></div></div><a class="btn btn-primary live-support-purchase" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Roblox에서 후원하기 ↗</a><p class="live-support-disclosure">방송은 계속 재생됩니다. 실제 구매는 Roblox에서 처리되며, LANTERN은 결제 성공이나 지급액을 확인하지 않습니다.</p>`;
+    } catch (error) {
+      if (generation !== requestGeneration || !offer.isConnected) return;
+      offer.textContent = '';
+      const description = document.createElement('p');
+      description.className = 'live-support-status';
+      description.textContent = error.message || '후원 정보를 불러오지 못했습니다.';
+      offer.append(description);
+      const retry = document.createElement('button'); retry.type = 'button';
+      retry.className = 'btn btn-outline live-support-retry'; retry.textContent = '다시 확인';
+      retry.addEventListener('click', show); offer.append(retry);
+    }
+  };
+  toggle.addEventListener('click', () => panel.classList.contains('hidden') ? void show() : hide());
+  $('#closeLiveSupport')?.addEventListener('click', hide);
+  $('#liveSupportMessageForm')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget, input = form.elements.body, submit = form.querySelector('button[type="submit"]');
+    const message = input.value.trim();
+    if (!message || submit.disabled) return;
+    submit.disabled = true;
+    try {
+      await api('/api/live/' + encodeURIComponent(item.id) + '/messages', {method:'POST', body:JSON.stringify({body:'응원 · '+message})});
+      form.reset();
+      toast('응원 메시지를 채팅으로 전송했습니다.');
+    } catch (err) { toast(err.message,'error'); }
+    finally { submit.disabled = false; }
   });
 }
 
@@ -756,7 +827,7 @@ async function openVideo(item) {
   showModal(`<div class="eyebrow">MOMENTS</div><h2>${esc(item.title)}</h2><p class="modal-sub">${esc(item.creator.displayName || item.creator.username)}</p>
     <video class="video-player" controls playsinline src="${esc(item.mediaUrl)}"></video>
     <p class="modal-sub">${esc(item.description || '')}</p>
-    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">${item.liked ? '♥' : '♡'} 좋아요 · ${Number(item.likes || 0)}</button>${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-outline" id="followVideoCreator">${'Roblox 팔로우 ↗'}</button>` : ''}<button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" data-support-creator="${esc(item.creator.userId)}">Robux 후원</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
+    <div class="modal-actions"><button class="btn btn-primary" id="likeVideo">${item.liked ? '♥' : '♡'} 좋아요 · ${Number(item.likes || 0)}</button>${state.user && String(state.user.userId) !== String(item.creator.userId) ? `<button class="btn btn-outline" id="followVideoCreator">${'Roblox 팔로우 ↗'}</button>` : ''}<button class="btn btn-outline" id="openCreator">크리에이터</button><button class="btn btn-outline" id="reportVideo">신고</button></div>
     <div style="margin-top:20px"><label class="form-label">댓글</label><div id="commentList" class="comment-list">불러오는 중...</div>
     <form id="commentForm"><input class="field" name="body" maxlength="500" placeholder="응원 댓글 남기기..." required><div style="margin-top:8px;text-align:right"><button class="btn btn-outline" type="submit">댓글 등록</button></div></form></div>`);
   $('.modal')?.classList.add('video-watch-modal');
@@ -1328,7 +1399,6 @@ async function openAdminPanel() {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-async function showFollowingInfo(){if(!requireLogin('Roblox 팔로잉을 보려면 로그인하세요.'))return;window.open(profileLink(state.user.userId),'_blank','noopener,noreferrer');}
 function openChannel() { if (!requireLogin('내 채널을 보려면 로그인하세요.')) return; openProfile(state.user.userId); }
 async function doSearch() {
   const q = $('#searchInput').value.trim();
@@ -1397,7 +1467,6 @@ async function init() {
       if (name === 'upload') showUpload();
       if (name === 'my-videos') showMyVideos();
       if (name === 'channel') openChannel();
-      if (name === 'following') showFollowingInfo();
       if (name === 'admin') openAdminPanel();
       return;
     }
