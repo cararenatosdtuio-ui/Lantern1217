@@ -383,3 +383,64 @@ body.yt-shell{background:#000;font-family:'Noto Sans KR',Roboto,system-ui,sans-s
  .yt-shell .modal{padding:18px}.yt-shell .page-heading-row{gap:12px}
 }
 @media(prefers-reduced-motion:reduce){.yt-shell *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+/* 3.1 — inline live supporter tools */
+.yt-shell .live-watch-modal{width:min(1280px,97vw);max-height:94vh;padding:24px;overflow:auto}
+.live-watch-header{display:flex;align-items:center;gap:12px;padding:0 32px 15px 0}
+.live-watch-header h2{font-size:22px;line-height:1.4;margin:0;min-width:0;overflow-wrap:anywhere}
+.live-watch-label{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;background:#3c2028;color:#ffa2af;font-size:10px;letter-spacing:.8px;font-weight:800;flex:0 0 auto}
+.live-watch-label i{width:6px;height:6px;background:#ff6a82;border-radius:50%}
+.live-watch-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,350px);gap:16px;align-items:start}
+.live-watch-main{min-width:0}
+.live-watch-main .live-video-stage{margin:0 0 10px;max-height:60vh;border:1px solid #303239;border-radius:12px}
+.live-watch-main .live-status{margin:0 0 15px;font-size:11px}
+.live-watch-creator{display:flex;align-items:center;gap:11px;padding:12px 0;border-bottom:1px solid #2d3037}
+.live-watch-creator .avatar{width:43px;height:43px;flex:0 0 43px}
+.live-watch-creator .live-creator-placeholder{display:grid;place-items:center;color:#f2bd76;font-weight:800}
+.live-watch-creator>div{flex:1;min-width:0;display:grid;gap:3px}
+.live-watch-creator strong{font-size:15px;overflow-wrap:anywhere}
+.live-watch-creator small{font-size:11px;color:#a0a4ad;overflow-wrap:anywhere}
+.live-watch-creator .btn,.live-watch-tools .btn{font-size:11px;padding:9px 12px;white-space:nowrap}
+.live-watch-tools{display:flex;gap:8px;margin:12px 0}
+.live-watch-main .moderation-note{color:#8e929e;font-size:11px;line-height:1.6}
+.live-chat-rail{display:flex;flex-direction:column;margin:0;min-width:0;min-height:430px;height:min(64vh,620px);border:1px solid #34363e;border-radius:12px;background:#111318;overflow:hidden}
+.live-chat-rail .chat-heading{padding:15px 15px;font-size:14px;letter-spacing:0;color:#f5f4f1;border-bottom:1px solid #30323a}
+.live-chat-rail .chat-heading span{font-size:10px;color:#f78a9b;background:#3a232a;border-radius:6px;padding:4px 6px;letter-spacing:.7px}
+.live-chat-rail .chat-messages{flex:1 1 140px;min-height:80px;height:auto;overflow:auto;padding:12px 14px;scrollbar-width:thin;scrollbar-color:#41434c transparent}
+.live-chat-rail .chat-message{font-size:12px;line-height:1.55;margin-bottom:13px}
+.live-chat-rail .chat-message strong{color:#edbd80;font-size:11px}
+.live-chat-rail .chat-message span{color:#e6e6ea}
+.live-chat-rail .chat-form{flex-shrink:0;padding:11px;border-top:1px solid #2f3139;gap:8px}
+.live-chat-rail .chat-form .field{padding:10px;min-width:0;font-size:12px;flex:1}
+.live-chat-rail .chat-form .btn{font-size:12px;white-space:nowrap;flex-shrink:0;padding:9px 13px}
+.live-chat-toolbar{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:1px 11px 12px;flex-shrink:0}
+.live-chat-toolbar a{color:#a7aab3;font-size:10px;text-decoration:none}
+.live-chat-toolbar a:hover{color:#f7c680}
+.live-support-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid #735634;border-radius:9px;padding:9px 12px;background:#32271b;color:#ffd69f;font-size:12px;font-weight:800}
+.live-support-toggle:hover,.live-support-toggle[aria-expanded=true]{background:#f1b865;color:#20170b;border-color:#f1b865}
+.live-support-toggle span{font-size:16px;line-height:1}
+.live-support-panel{flex-shrink:0;border-top:1px solid #5b4730;background:linear-gradient(145deg,#2b241a,#1a1b20 68%);padding:13px;max-height:55%;overflow:auto;scrollbar-width:thin}
+.live-support-head{display:flex;gap:10px;align-items:center;margin-bottom:11px}
+.live-support-head>div{flex:1;min-width:0}
+.live-support-heart{width:34px;height:34px;display:grid;place-items:center;flex:0 0 34px;background:#f5bc68;color:#332014;border-radius:9px;font-size:18px}
+.live-support-head h3{margin:0;color:#fff6e9;font-size:14px}
+.live-support-head p{margin:3px 0 0;font-size:11px;color:#c7bdb0;line-height:1.4;overflow-wrap:anywhere}
+.live-support-close{font-size:21px;line-height:1;width:29px;height:29px;border:1px solid #554c41;border-radius:7px;background:#27262a;color:#eee;flex-shrink:0}
+.live-support-offer{background:#14161b;border:1px solid #433a2e;border-radius:10px;padding:11px}
+.live-support-product{display:flex;align-items:center;gap:9px;margin-bottom:11px}
+.live-support-coin{display:grid;place-items:center;width:35px;height:35px;border-radius:50%;border:1px solid #b58b4f;background:#34291b;color:#ffcf89;font-size:13px;font-weight:900;flex-shrink:0}
+.live-support-product>div{display:grid;gap:4px}
+.live-support-product strong{font-size:12px;color:#f1f1f3;line-height:1.3}
+.live-support-product small,.live-support-disclosure{font-size:10px;color:#b7b8be;line-height:1.55}
+.live-support-purchase{display:flex;width:100%;font-size:12px;text-decoration:none;text-align:center;padding:10px!important}
+.live-support-disclosure{margin:9px 0 0}
+.live-support-status{color:#e4d5c0;line-height:1.55;font-size:12px;margin:0}
+.live-support-retry{margin-top:8px;font-size:11px;padding:7px 10px}
+.live-support-message-form{margin-top:12px}
+.live-support-message-form label{display:block;color:#efdfca;font-size:11px;font-weight:700;margin-bottom:6px}
+.live-support-message-row{display:flex;gap:6px}
+.live-support-message-row .field{min-width:0;flex:1;padding:9px;font-size:11px}
+.live-support-message-row .btn{font-size:11px;padding:8px 9px;white-space:nowrap;flex-shrink:0}
+.live-support-message-form small{display:block;margin-top:5px;color:#b4a99a;font-size:10px;line-height:1.5}
+@media(max-width:850px){.live-watch-layout{grid-template-columns:minmax(0,1fr)}.yt-shell .live-watch-modal{width:min(680px,97vw);padding:17px}.live-chat-rail{height:430px;min-height:360px}.live-watch-header h2{font-size:18px}.live-watch-main .live-video-stage{max-height:45vh}.live-support-panel{max-height:58%}}
+@media(max-width:460px){.yt-shell .live-watch-modal{width:100%;max-height:95vh;padding:13px}.live-watch-layout{gap:12px}.live-watch-header{gap:7px;padding-bottom:10px}.live-watch-header h2{font-size:16px}.live-watch-creator .btn{padding:7px 9px;font-size:10px}.live-chat-rail{height:440px;min-height:360px}.live-chat-toolbar a{font-size:10px}.live-chat-toolbar{padding-inline:9px}}
